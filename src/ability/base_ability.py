@@ -75,7 +75,11 @@ class BaseAbility:
     def on_switch_out(self, battle, pokemon):
         pass
 
-    # ターン終了時（天候ダメージの後）
+    # ターン終了時、天候ダメージと同じタイミング（天候が無い・終わったターンは呼ばれない）
+    def on_weather_residual(self, battle, pokemon, weather):
+        pass
+
+    # ターン終了時（天候の処理の後、たべのこし・どく等の前）
     def on_end_of_turn(self, battle, pokemon):
         pass
 
