@@ -596,3 +596,20 @@ def test_focus_sash_lasts_through_multi_hit(monkeypatch, missing_hp, survives):
     assert result["hit_count"] == (2 if survives else 1)
     assert target.current_status.current_hp == (1 if survives else 0)
     assert (target.item is None) is survives
+
+
+# おうじゃのしるし・するどいキバは、決まった技にだけひるみ効果を付ける
+@pytest.mark.parametrize("item", ["おうじゃのしるし", "するどいキバ"])
+@pytest.mark.parametrize("move_name, can_flinch", [
+    ("じしん", True), ("なみのり", True), ("インファイト", True), ("はどうだん", True),
+    ("サイコキネシス", False), ("10まんボルト", False), ("れいとうビーム", False), ("のしかかり", False),
+])
+def test_flinch_item_only_affects_listed_moves(monkeypatch, item, move_name, can_flinch):
+    monkeypatch.setattr("item.attack.FLINCH_ITEM_CHANCE", 1.0)
+    monkeypatch.setattr(battle_module, "check_hit", lambda hitrate, rng: True)
+    user = make("カビゴン", [move_name], item=item)
+    target = make("ハガネール", ["つるぎのまい"], level=100)
+    target.type1, target.type2 = 0, None
+    battle = Battle(user, target, rng=random.Random(0))
+    battle.use_move(user, target, user.moves[0])
+    assert target.current_status.is_flinched is can_flinch
