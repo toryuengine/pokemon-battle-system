@@ -539,3 +539,10 @@ def test_transform_with_power_trick_reverts_to_original_stats(power_trick_before
     battle.switch_in(battle.trainer1, 1)
     assert (transformer.status.atk, transformer.status.defense) == (original_atk, original_def)
     assert not transformer.current_status.is_power_trick_active
+
+
+# ---- Issueに登録したバグ（54・49・50・55・56・52）の再現テスト ----
+
+# しねんのずつきのひるみ率は20%
+def test_zen_headbutt_flinch_chance():
+    assert create_move(move_id_of("しねんのずつき")).effects == [("flinch", "target", 0.2)]
