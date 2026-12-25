@@ -1254,6 +1254,9 @@ class Battle:
             hit_count = self.roll_hit_count(move)
             # 最後のヒットをみがわりが受け止めたかどうか（受け止めていれば、追加効果は本体に届かない）
             last_hit_absorbed = False
+            # きあいのタスキの判定用に、技を受ける前にHPが満タンだったかと、持ち物で耐えたかを記録する
+            had_full_hp = defender.current_status.current_hp == defender.status.hp
+            endured_by_item = False
             for _ in range(hit_count):
                 if self.is_fainted(defender):
                     break
@@ -1286,7 +1289,8 @@ class Battle:
                     result["hit_substitute"] = True
                     continue
 
-                damage = self.apply_survival_effects(defender, damage)
+                damage, endured = self.apply_survival_effects(defender, damage, had_full_hp)
+                endured_by_item = endured_by_item or endured
 
                 self.apply_damage(defender, damage)
                 total_damage += damage
@@ -1310,6 +1314,9 @@ class Battle:
 
             result["damage"] = total_damage
             result["effectiveness"] = effectiveness
+
+            if endured_by_item:
+                self.consume_survival_item(defender)
 
             # みちづれ・おんねん: この攻撃で相手が瀕死になったら発動する
             if result["hit_count"] > 0 and self.is_fainted(defender):
@@ -1341,16 +1348,24 @@ class Battle:
 
     # 瀕死になるはずの攻撃ダメージを、こらえる・きあいのタスキ・きあいのハチマキでHP1残りに抑える
     # こらえるが優先され、その場合きあいのタスキは消費しない
-    def apply_survival_effects(self, defender: Pokemon, damage: int) -> int:
+    # had_full_hpは、その技を受ける前にHPが満タンだったかどうか
+    # (実際に受けるダメージ, 持ち物で耐えたか) を返す。使い切りの持ち物は、技が終わった後に
+    # consume_survival_itemで消費する（複数回攻撃の間は効果が続くため）
+    def apply_survival_effects(self, defender: Pokemon, damage: int, had_full_hp: bool) -> Tuple[int, bool]:
         current_hp = defender.current_status.current_hp
         if damage < current_hp:
-            return damage
+            return damage, False
 
         if defender.current_status.is_enduring:
-            return max(0, current_hp - 1)
-        if defender.held_item.try_endure_fatal_hit(self, defender):
-            return max(0, current_hp - 1)
-        return damage
+            return max(0, current_hp - 1), False
+        if defender.held_item.try_endure_fatal_hit(self, defender, had_full_hp):
+            return max(0, current_hp - 1), True
+        return damage, False
+
+    # 技を耐えるのに使った持ち物が、使い切りのもの（きあいのタスキ）なら消費する
+    def consume_survival_item(self, defender: Pokemon):
+        if defender.held_item.consumed_after_enduring:
+            self.consume_item(defender)
 
     # attackerがdefenderにダメージを与えた後に発動する、attacker側の持ち物の効果
     def apply_after_damage_items(self, attacker: Pokemon, defender: Pokemon, move: BaseMove, total_damage: int):
@@ -2245,8 +2260,11 @@ class Battle:
             if self.has_substitute(target):
                 self.apply_substitute_damage(target, trainer.future_sight_damage)
                 continue
-            damage = self.apply_survival_effects(target, trainer.future_sight_damage)
+            had_full_hp = target.current_status.current_hp == target.status.hp
+            damage, endured_by_item = self.apply_survival_effects(target, trainer.future_sight_damage, had_full_hp)
             self.apply_damage(target, damage)
+            if endured_by_item:
+                self.consume_survival_item(target)
 
     # ---- みがわり・じこあんじ・パワートリック ----
 

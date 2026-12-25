@@ -580,3 +580,19 @@ def test_switching_out_clears_charge_recharge_and_last_move():
     assert not status.must_recharge
     assert status.last_move_used_id is None
     assert status.last_hit_by_type is None
+
+
+# きあいのタスキは、満タンで受けた複数回攻撃を最後まで耐えてから消費する。満タンでなければ耐えない
+@pytest.mark.parametrize("missing_hp, survives", [(0, True), (1, False)])
+def test_focus_sash_lasts_through_multi_hit(monkeypatch, missing_hp, survives):
+    monkeypatch.setattr(battle_module, "check_hit", lambda hitrate, rng: True)
+    user = make("カイロス", ["ダブルアタック"])
+    user.status.atk = 9999
+    target = make("フーディン", ["つるぎのまい"], item="きあいのタスキ")
+    target.current_status.current_hp -= missing_hp
+    battle = Battle(user, target, rng=random.Random(0))
+
+    result = battle.use_move(user, target, user.moves[0])
+    assert result["hit_count"] == (2 if survives else 1)
+    assert target.current_status.current_hp == (1 if survives else 0)
+    assert (target.item is None) is survives
