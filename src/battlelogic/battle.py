@@ -254,44 +254,53 @@ class Battle:
         for pokemon in (self.pokemon1, self.pokemon2):
             self.restore_roost_types(pokemon)
 
-        # みらいよちの攻撃
-        self.apply_future_sight()
-        self.activate_held_items_on_field()
-        self.record_state_changes()
-        if self.is_battle_over():
-            return True
-
-        # 毎ターン終了時のねをはる・アクアリングの回復、やどりぎのタネの吸収、どく・やけど・のろい・あくむ・しめつけのダメージ
-        self.apply_end_of_turn_recovery()
-        self.apply_end_of_turn_leech_seed()
-        self.apply_end_of_turn_status_damage()
-        self.activate_held_items_on_field()
-        self.record_state_changes()
-        if self.is_battle_over():
-            return True
-
-        self.apply_end_of_turn_weather_damage()
-        # あめうけざら・かそく等、ターン終了時に発動する特性
-        self.apply_end_of_turn_abilities()
-        # たべのこし・くろいヘドロの回復/ダメージ
-        self.apply_end_of_turn_items()
-        self.tick_weather()
+        # 処理の順番は第4世代仕様（Pokémon Showdownの第4世代の実装に合わせている）
+        # 1. 壁・しんぴのまもり・天候。天候は先に残りターンを減らすので、終わるターンにはダメージが無い
         self.tick_screens()
+        self.tick_weather()
+        self.apply_end_of_turn_weather_damage()
+        if self.finish_end_of_turn_step():
+            return True
+
+        # 2. 場の個体ごとの処理。先に行動する側の処理を全部終えてから、もう片方の処理をする
+        for pokemon in self.get_speed_order():
+            # ねをはる・アクアリングの回復 → かそく等の特性 → たべのこし・くろいヘドロ → やどりぎのタネ
+            # → どく・やけど・あくむ・のろい・しめつけのダメージ
+            self.apply_end_of_turn_recovery([pokemon])
+            self.apply_end_of_turn_abilities([pokemon])
+            self.apply_end_of_turn_items([pokemon])
+            self.apply_end_of_turn_leech_seed([pokemon])
+            self.apply_end_of_turn_status_damage([pokemon])
+            # かなしばり・アンコール・ちょうはつ・でんじふゆう・あくびの残りターン → どくどくだま
+            self.tick_volatile_statuses([pokemon])
+            self.apply_end_of_turn_orbs([pokemon])
         self.tick_charge()
-        self.tick_trick_room()
-        # ちょうはつ・アンコール・かなしばり・でんじふゆう・あくびの残りターン
-        self.tick_volatile_statuses()
-        # ほろびのうたのカウント
+        if self.finish_end_of_turn_step():
+            return True
+
+        # 3. みらいよちの攻撃
+        self.apply_future_sight()
+        if self.finish_end_of_turn_step():
+            return True
+
+        # 4. ほろびのうたのカウント、トリックルームの残りターン
         self.apply_perish_song()
-        # どくどくだまはターンの最後に発動する
-        self.apply_end_of_turn_orbs()
-        self.activate_held_items_on_field()
-        self.record_state_changes()
-        if self.is_battle_over():
+        self.tick_trick_room()
+        if self.finish_end_of_turn_step():
             return True
 
         # 瀕死になった個体の代わりを出す（設置技もここで発動する）
         self.resolve_faints()
+        return self.is_battle_over()
+
+    # ターン終了時の各処理の対象。targetsを省略すると、場に出ている両者を先に行動する順に処理する
+    def get_end_of_turn_targets(self, targets):
+        return self.get_speed_order() if targets is None else targets
+
+    # ターン終了時の処理の区切りごとに、きのみ等の発動と記録をする。対戦が終わっていればTrueを返す
+    def finish_end_of_turn_step(self) -> bool:
+        self.activate_held_items_on_field()
+        self.record_state_changes()
         return self.is_battle_over()
 
     # どちらかのトレーナーが全滅していれば対戦は終了（get_winner()は引き分けの場合Noneを返すため、
@@ -743,8 +752,8 @@ class Battle:
         return True
 
     # 両者が瀕死でなければ、どく・やけどの残りHPダメージをこのターンの終わりに適用する
-    def apply_end_of_turn_status_damage(self):
-        for pokemon in (self.pokemon1, self.pokemon2):
+    def apply_end_of_turn_status_damage(self, targets=None):
+        for pokemon in self.get_end_of_turn_targets(targets):
             if self.is_fainted(pokemon):
                 continue
             condition = pokemon.current_status.status_condition
@@ -802,15 +811,19 @@ class Battle:
         if self.weather_turns_remaining <= 0:
             self.weather = None
 
+    # 天候で発動する特性（あめうけざら・アイスボディ・かんそうはだ）を処理し、
     # すなあらし・あられの間、免疫タイプ・特性（すながくれ等）以外に毎ターン終了時ダメージを与える
     def apply_end_of_turn_weather_damage(self):
         weather = self.get_effective_weather()
-        immune_type_ids = WEATHER_IMMUNE_TYPE_IDS.get(weather)
-        if immune_type_ids is None:
+        if weather is None:
             return
+        immune_type_ids = WEATHER_IMMUNE_TYPE_IDS.get(weather)
 
-        for pokemon in (self.pokemon1, self.pokemon2):
+        for pokemon in self.get_speed_order():
             if self.is_fainted(pokemon):
+                continue
+            self.get_ability(pokemon).on_weather_residual(self, pokemon, weather)
+            if immune_type_ids is None:
                 continue
             if pokemon.type1 in immune_type_ids or pokemon.type2 in immune_type_ids:
                 continue
@@ -819,9 +832,9 @@ class Battle:
             damage = max(1, int(pokemon.status.hp * WEATHER_DAMAGE_RATIO))
             self.apply_indirect_damage(pokemon, damage)
 
-    # ターン終了時に発動する特性（あめうけざら・アイスボディ・かんそうはだ・うるおいボディ・かそく）
-    def apply_end_of_turn_abilities(self):
-        for pokemon in (self.pokemon1, self.pokemon2):
+    # ターン終了時に発動する特性（うるおいボディ・かそく・スロースタート）
+    def apply_end_of_turn_abilities(self, targets=None):
+        for pokemon in self.get_end_of_turn_targets(targets):
             if self.is_fainted(pokemon):
                 continue
             self.get_ability(pokemon).on_end_of_turn(self, pokemon)
@@ -918,6 +931,10 @@ class Battle:
                 return self.pokemon1, self.pokemon2
             return self.pokemon2, self.pokemon1
 
+        return self.get_speed_order()
+
+    # 場に出ている両者を、素早さの速い順に返す（同速なら五分五分でランダム。ターン終了時の処理の順番にも使う）
+    def get_speed_order(self):
         speed1 = self.get_effective_speed(self.pokemon1)
         speed2 = self.get_effective_speed(self.pokemon2)
         # トリックルームの間は、素早さの遅い方が先に行動する
@@ -1411,14 +1428,14 @@ class Battle:
         pokemon.current_status.toxic_counter = 1 if badly else 0
 
     # ターン終了時の、たべのこし・くろいヘドロの回復/ダメージ
-    def apply_end_of_turn_items(self):
-        for pokemon in (self.pokemon1, self.pokemon2):
+    def apply_end_of_turn_items(self, targets=None):
+        for pokemon in self.get_end_of_turn_targets(targets):
             if not self.is_fainted(pokemon):
                 pokemon.held_item.on_end_of_turn(self, pokemon)
 
     # ターン終了時の最後に発動する持ち物（どくどくだま）
-    def apply_end_of_turn_orbs(self):
-        for pokemon in (self.pokemon1, self.pokemon2):
+    def apply_end_of_turn_orbs(self, targets=None):
+        for pokemon in self.get_end_of_turn_targets(targets):
             if not self.is_fainted(pokemon):
                 pokemon.held_item.on_end_of_turn_late(self, pokemon)
 
@@ -1981,8 +1998,8 @@ class Battle:
 
     # 場に出ている両者の、ちょうはつ・アンコール・かなしばり・でんじふゆう・あくびの残りターンを1減らす
     # あくびの残りターンが0になったら、その時点でねむり状態にする（既に他の状態異常になっていればねむらない）
-    def tick_volatile_statuses(self):
-        for pokemon in (self.pokemon1, self.pokemon2):
+    def tick_volatile_statuses(self, targets=None):
+        for pokemon in self.get_end_of_turn_targets(targets):
             status = pokemon.current_status
             if status.taunt_turns_remaining > 0:
                 status.taunt_turns_remaining -= 1
@@ -2247,7 +2264,8 @@ class Battle:
     # ターン終了時、みらいよちの残りターンを1減らし、0になったらその時点で場に出ている個体を攻撃する
     # 第4世代仕様で、まもるでは防げないが、身代わりは無視しない（身代わりが受け、超えた分は本体に届かない）
     def apply_future_sight(self):
-        for trainer in (self.trainer1, self.trainer2):
+        for pokemon in self.get_speed_order():
+            trainer = self.get_trainer(pokemon)
             if trainer.future_sight_turns_remaining <= 0:
                 continue
             trainer.future_sight_turns_remaining -= 1
@@ -2336,22 +2354,22 @@ class Battle:
         target.current_status.is_seeded = True
 
     # ターン終了時の、アクアリング・ねをはるの回復（おおきなねっこを持っていれば回復量1.3倍）
-    def apply_end_of_turn_recovery(self):
-        for pokemon in (self.pokemon1, self.pokemon2):
+    def apply_end_of_turn_recovery(self, targets=None):
+        for pokemon in self.get_end_of_turn_targets(targets):
             if self.is_fainted(pokemon):
                 continue
             status = pokemon.current_status
             multiplier = pokemon.held_item.get_drain_multiplier()
-            if status.has_aqua_ring:
-                self.restore_hp(pokemon, max(1, int(int(pokemon.status.hp * AQUA_RING_HEAL_RATIO) * multiplier)))
             if status.is_ingrained:
                 self.restore_hp(pokemon, max(1, int(int(pokemon.status.hp * INGRAIN_HEAL_RATIO) * multiplier)))
+            if status.has_aqua_ring:
+                self.restore_hp(pokemon, max(1, int(int(pokemon.status.hp * AQUA_RING_HEAL_RATIO) * multiplier)))
 
     # ターン終了時の、やどりぎのタネの吸収。種を植えられた側が最大HPの1/8（残りHPが上限）を失い、
     # 同じ量だけ相手の場のポケモンが回復する（おおきなねっこなら1.3倍。植えられた側がヘドロえきなら、回復する代わりにダメージを受ける）
     # 種を植えた個体が交代していても、今相手の場に出ている個体が回復する
-    def apply_end_of_turn_leech_seed(self):
-        for pokemon in (self.pokemon1, self.pokemon2):
+    def apply_end_of_turn_leech_seed(self, targets=None):
+        for pokemon in self.get_end_of_turn_targets(targets):
             if not pokemon.current_status.is_seeded or self.is_fainted(pokemon):
                 continue
             receiver = self.get_opponent(pokemon)
@@ -2398,7 +2416,7 @@ class Battle:
 
     # ターン終了時、ほろびのうたのカウントを1減らし、0になった個体を瀕死にする
     def apply_perish_song(self):
-        for pokemon in (self.pokemon1, self.pokemon2):
+        for pokemon in self.get_speed_order():
             status = pokemon.current_status
             if status.perish_turns_remaining <= 0 or self.is_fainted(pokemon):
                 continue

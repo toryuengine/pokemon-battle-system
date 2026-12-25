@@ -613,3 +613,61 @@ def test_flinch_item_only_affects_listed_moves(monkeypatch, item, move_name, can
     battle = Battle(user, target, rng=random.Random(0))
     battle.use_move(user, target, user.moves[0])
     assert target.current_status.is_flinched is can_flinch
+
+
+# たべのこしの回復は、どくのダメージより先
+def test_leftovers_heals_before_poison_damage():
+    holder = make("カビゴン", ["つるぎのまい"], item="たべのこし")
+    max_hp = holder.status.hp
+    holder.current_status.current_hp = max_hp // 8
+    holder.current_status.status_condition = "poison"
+    battle = Battle(holder, make("カビゴン", ["つるぎのまい"]), rng=random.Random(0))
+    battle.process_end_of_turn()
+    assert holder.current_status.current_hp == max_hp // 8 + max_hp // 16 - max_hp // 8
+
+
+# 天候は先に残りターンを減らすので、終わるターンにはダメージも天候による回復も無い
+def test_no_weather_damage_on_final_turn():
+    target = make("カビゴン", ["つるぎのまい"])
+    battle = Battle(target, make("カビゴン", ["つるぎのまい"]), rng=random.Random(0))
+    battle.weather = "sandstorm"
+    battle.weather_turns_remaining = 2
+    battle.process_end_of_turn()
+    hp = target.current_status.current_hp
+    assert hp == target.status.hp - target.status.hp // 16
+    battle.process_end_of_turn()
+    assert battle.weather is None
+    assert target.current_status.current_hp == hp
+
+
+# ターン終了時の処理は素早い側から行う（トリックルーム中は遅い側から）
+@pytest.mark.parametrize("trick_room_turns, expected", [
+    (0, ["ダグトリオ", "カビゴン"]), (3, ["カビゴン", "ダグトリオ"]),
+])
+def test_end_of_turn_goes_in_speed_order(monkeypatch, trick_room_turns, expected):
+    slow = make("カビゴン", ["つるぎのまい"])
+    fast = make("ダグトリオ", ["つるぎのまい"])
+    battle = Battle(slow, fast, rng=random.Random(0))
+    battle.trick_room_turns_remaining = trick_room_turns
+    for pokemon in (slow, fast):
+        pokemon.current_status.status_condition = "poison"
+    order = []
+    monkeypatch.setattr(battle, "apply_indirect_damage", lambda pokemon, damage: order.append(pokemon.name))
+    battle.process_end_of_turn()
+    assert order == expected
+
+
+# みらいよちは、どく等のダメージより後に当たる
+def test_future_sight_hits_after_status_damage(monkeypatch):
+    monkeypatch.setattr(battle_module, "check_hit", lambda hitrate, rng: True)
+    target = make("カビゴン", ["つるぎのまい"], item="オボンのみ")
+    max_hp = target.status.hp
+    target.current_status.current_hp = max_hp // 2 + 1
+    target.current_status.status_condition = "poison"
+    battle = Battle(make("フーディン", ["つるぎのまい"]), target, rng=random.Random(0))
+    battle.trainer2.future_sight_turns_remaining = 1
+    battle.trainer2.future_sight_damage = max_hp // 2 + 1
+    battle.trainer2.future_sight_hitrate = 100
+    battle.process_end_of_turn()
+    # どくでHPが1/2以下になってオボンのみで回復してから、みらいよちを受けるので倒れない
+    assert target.current_status.current_hp == max_hp // 4 - max_hp // 8
