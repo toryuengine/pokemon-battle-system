@@ -359,6 +359,8 @@ class Battle:
         else:
             # げきりん・あばれるの固定中に行動できなければ、こんらんせずに固定が解ける
             self.end_rampage(pokemon)
+            # 溜め技の溜め中に行動できなければ、技は中断され、隠れていた個体は姿を現す
+            self.end_charge(pokemon)
             self.record_state_changes()
             self.record_event("cant_move", side, {"party_index": party_index})
         pokemon.current_status.has_moved_this_turn = True
@@ -1082,8 +1084,7 @@ class Battle:
 
         if is_releasing_charge:
             # 2ターン目: 溜め状態・回避状態を解除して攻撃に移る（PPは1ターン目で消費済みなのでここでは減らさない）
-            attacker.current_status.charging_move = None
-            attacker.current_status.is_invulnerable = False
+            self.end_charge(attacker)
         elif is_continuing_rampage:
             # げきりん・あばれるの2ターン目以降は、PPを消費しない
             pass
@@ -1142,6 +1143,11 @@ class Battle:
     def end_rampage(self, pokemon: Pokemon):
         pokemon.current_status.rampage_move = None
         pokemon.current_status.rampage_turns_remaining = 0
+
+    # 溜め技の溜め状態と、あなをほる等の回避状態を解除する
+    def end_charge(self, pokemon: Pokemon):
+        pokemon.current_status.charging_move = None
+        pokemon.current_status.is_invulnerable = False
 
     # 場にいるどちらかのポケモンがしめりけなら、だいばくはつは失敗する（使う側がかたやぶりなら相手のしめりけは無視する）
     # 失敗するときは「しめりけで使えない」とメッセージが出るので、しめりけが判明したことも記録する
@@ -1944,7 +1950,16 @@ class Battle:
         status.infatuated_by = None
         status.used_move_ids = set()
         status.turns_on_field = 0
+        # 直前に使った技（アンコール・かなしばり・メトロノーム等）と、直前に受けた技（テクスチャー2）の記録も消える
+        status.last_move_used_id = None
+        status.last_hit_by_type = None
+        # 反動硬直・ひるみ・まもる・こらえるも、場を退くと解除される
+        status.must_recharge = False
+        status.is_flinched = False
+        status.is_protected = False
+        status.is_enduring = False
         self.end_rampage(pokemon)
+        self.end_charge(pokemon)
         # パワートリックで入れ替えた攻撃と防御の実数値を元に戻す
         if status.is_power_trick_active:
             self.perform_power_trick(pokemon)

@@ -546,3 +546,37 @@ def test_transform_with_power_trick_reverts_to_original_stats(power_trick_before
 # しねんのずつきのひるみ率は20%
 def test_zen_headbutt_flinch_chance():
     assert create_move(move_id_of("しねんのずつき")).effects == [("flinch", "target", 0.2)]
+
+
+# 溜め中にねむり等で動けなかったら、溜めは中断され、隠れていた個体は姿を現す
+def test_charge_is_cancelled_when_unable_to_act():
+    user = make("ダグトリオ", ["あなをほる"])
+    battle = Battle(user, make("カビゴン", ["つるぎのまい"]), rng=random.Random(0))
+    play_one_turn(battle)
+    assert user.current_status.is_invulnerable
+
+    user.current_status.status_condition = "sleep"
+    user.current_status.sleep_turns_remaining = 3
+    play_one_turn(battle)
+    assert user.current_status.charging_move is None
+    assert not user.current_status.is_invulnerable
+
+
+# 場を退くと、溜め・回避・反動硬直・直前に使った技・受けた技の記録が消える
+def test_switching_out_clears_charge_recharge_and_last_move():
+    user = make("ダグトリオ", ["あなをほる"])
+    trainer = Trainer([user, make("カビゴン", ["つるぎのまい"])])
+    battle = Battle(trainer, make("カビゴン", ["つるぎのまい"]), rng=random.Random(0))
+    play_one_turn(battle)
+    status = user.current_status
+    status.must_recharge = True
+    status.last_hit_by_type = "ノーマル"
+    assert status.last_move_used_id is not None
+
+    battle.switch_in(trainer, 1)
+    battle.switch_in(trainer, 0)
+    assert status.charging_move is None
+    assert not status.is_invulnerable
+    assert not status.must_recharge
+    assert status.last_move_used_id is None
+    assert status.last_hit_by_type is None
