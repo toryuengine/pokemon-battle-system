@@ -23,8 +23,8 @@ class FlashFire(TypeAbsorbAbility):
     def on_absorb(self, battle, pokemon):
         self.is_active = True
 
-    # 第4世代のもらいびはダメージ計算式で攻撃・特攻と同じ段階に掛かるため、実数値の倍率として扱う
-    def get_attack_stat_multiplier(self, attacker, move) -> float:
+    # 第4世代のもらいびは実数値ではなく、ダメージ式の途中（やけど・壁・天候と同じMod1）に掛かる
+    def get_mod1_multiplier(self, attacker, move) -> float:
         if self.is_active and not move.is_typeless and move.type == "ほのお":
             return FLASH_FIRE_MULTIPLIER
         return 1.0

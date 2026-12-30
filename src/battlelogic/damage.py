@@ -172,7 +172,7 @@ def calculate_damage(attacker, defender, move, weather=None, screen_active=False
 
     # ここから先は第4世代のダメージ式の順番どおりに、補正を1つ掛けるたびに切り捨てる
     #   ((((Lv×2÷5+2)×威力×攻撃÷50)÷防御)×Mod1+2)×急所×Mod2×乱数÷100×タイプ一致×タイプ1×タイプ2×Mod3
-    #   Mod1: やけど・壁・天候、Mod2: いのちのたま・メトロノーム、Mod3: たつじんのおび・いろめがね・フィルター・半減実
+    #   Mod1: やけど・壁・天候・もらいび、Mod2: いのちのたま・メトロノーム、Mod3: たつじんのおび・いろめがね・フィルター・半減実
     damage = (2 * attacker.level // 5 + 2) * power * attack_stat // 50 // defense_stat
 
     # やけど状態なら物理技のダメージが半分になる（こんじょうなら受けない）
@@ -183,6 +183,7 @@ def calculate_damage(attacker, defender, move, weather=None, screen_active=False
     if screen_active and not is_critical:
         damage = int(damage * 0.5)
     damage = int(damage * get_weather_power_multiplier(move, weather))
+    damage = int(damage * attacker_ability.get_mod1_multiplier(attacker, move))
     damage += 2
 
     if is_critical:
