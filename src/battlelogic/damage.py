@@ -18,23 +18,24 @@ TYPE_ID_ROCK = 12
 # ソーラービームのid。晴れでの溜め省略・雨/すなあらし/あられでの威力半減という固有仕様があるため個別に参照する
 SOLAR_BEAM_ID = 19
 
-# じたばた等、自分の残りHP割合によって威力が変わる技の閾値テーブル
-# (残りHP割合の下限(以上), 威力)。上から順に見て、最初に条件を満たしたものを使う
+# じたばた・きしかいせいの威力の表（第4世代仕様）。(残りHP×64÷最大HP（切り捨て）の上限(以下), 威力)
+# 上から順に見て、最初に条件を満たしたものを使う
+HP_BASED_POWER_SCALE = 64
 HP_BASED_POWER_TABLE = [
-    (0.6875, 20),
-    (0.3542, 40),
-    (0.1563, 80),
-    (0.0938, 100),
-    (0.0417, 150),
-    (0.0, 200),
+    (1, 200),
+    (5, 150),
+    (12, 100),
+    (21, 80),
+    (42, 40),
+    (64, 20),
 ]
 
 
-# attackerの残りHP割合から、上のテーブルに沿った威力を返す
+# attackerの残りHPから、上のテーブルに沿った威力を返す
 def get_hp_based_power(attacker) -> int:
-    hp_ratio = attacker.current_status.current_hp / attacker.status.hp
-    for threshold, power in HP_BASED_POWER_TABLE:
-        if hp_ratio >= threshold:
+    hp_value = attacker.current_status.current_hp * HP_BASED_POWER_SCALE // attacker.status.hp
+    for upper_limit, power in HP_BASED_POWER_TABLE:
+        if hp_value <= upper_limit:
             return power
     return HP_BASED_POWER_TABLE[-1][1]
 
