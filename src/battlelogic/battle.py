@@ -676,6 +676,11 @@ class Battle:
             trainer.light_screen_turns_remaining = duration
             trainer.light_screen_duration = duration
 
+    # trainerの場の壁(リフレクター/ひかりのかべ)を壊す（かわらわり）
+    def break_screens(self, trainer: Trainer):
+        trainer.reflect_turns_remaining = 0
+        trainer.light_screen_turns_remaining = 0
+
     # 両トレーナーの壁・しんぴのまもりの残りターンを1減らす
     def tick_screens(self):
         for trainer in (self.trainer1, self.trainer2):
@@ -691,6 +696,12 @@ class Battle:
         if trainer.safeguard_turns_remaining > 0:
             return
         trainer.safeguard_turns_remaining = SAFEGUARD_DURATION
+
+    # pokemonがこのターン、まだこれから行動するかどうか（しっぺがえし・フォーカスレンズの判定に使う）
+    # 既に行動した個体のほか、このターンに交代で出てきた個体（技を選んでいない）も、もう行動しない
+    def will_still_act(self, pokemon: Pokemon) -> bool:
+        status = pokemon.current_status
+        return status.selected_move_this_turn is not None and not status.has_moved_this_turn
 
     # pokemonの場がしんぴのまもりで守られているか
     def is_safeguarded(self, pokemon: Pokemon) -> bool:
@@ -1050,7 +1061,7 @@ class Battle:
         effective_hitrate = base_hitrate * accuracy_stage_multiplier(combined_stage)
 
         # 持ち物による命中率の補正。フォーカスレンズは相手が既にこのターン行動していれば発動する
-        effective_hitrate *= attacker.held_item.get_accuracy_multiplier(attacker, defender)
+        effective_hitrate *= attacker.held_item.get_accuracy_multiplier(self, attacker, defender)
         effective_hitrate *= defender.held_item.get_received_accuracy_multiplier()
 
         # 特性による命中率の補正（はりきり・すながくれ・ゆきがくれ）
@@ -1311,6 +1322,9 @@ class Battle:
         if (targets_opponent and (move.category != CATEGORY_STATUS or move.checks_type_immunity)
                 and get_move_effectiveness(move, defender, ignore_ghost_immunity) == 0):
             result["effectiveness"] = 0.0
+            # かわらわりは、第4世代仕様で相手がゴーストタイプ（効果なし）でも壁を壊す
+            if move.id == BRICK_BREAK_ID and check_hit(self.get_effective_hitrate(move, attacker, defender), self.rng):
+                self.break_screens(self.get_trainer(defender))
             return result
 
         # なげつける（持ち物が無い）・はきだす（たくわえていない）等、技を出せる条件を満たしていなければ失敗する
@@ -1335,9 +1349,7 @@ class Battle:
 
         # かわらわりはダメージを与える前に、相手の場の壁(リフレクター/ひかりのかべ)を破壊する
         if move.id == BRICK_BREAK_ID:
-            defender_trainer = self.get_trainer(defender)
-            defender_trainer.reflect_turns_remaining = 0
-            defender_trainer.light_screen_turns_remaining = 0
+            self.break_screens(self.get_trainer(defender))
 
         # 変化技(CATEGORY_STATUS)はダメージを与えないので、物理・特殊技の時だけダメージ計算する
         if move.category != CATEGORY_STATUS:
@@ -2533,7 +2545,8 @@ class Battle:
             status = pokemon.current_status
             if self.is_fainted(pokemon) or status.perish_turns_remaining > 0:
                 continue
-            if pokemon is not attacker and self.get_target_ability(pokemon, attacker).on_try_hit(self, attacker, pokemon, move):
+            # ぼうおんなら、使った本人でもカウントが付かない
+            if self.get_target_ability(pokemon, attacker).on_try_hit(self, attacker, pokemon, move):
                 continue
             status.perish_turns_remaining = PERISH_SONG_DURATION
 

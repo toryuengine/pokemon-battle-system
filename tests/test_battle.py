@@ -1347,3 +1347,75 @@ def test_unburden_stops_while_holding_item():
     battle.use_move(user, battle.pokemon2, user.moves[0])
     assert user.item is not None
     assert battle.get_effective_speed(user) == speed
+
+
+# ---- 推測で決めていた技の仕様（Issue 79）を確かめて直したもの ----
+
+# しっぺがえしの威力・フォーカスレンズの命中率は、相手がこのターンもう行動しないなら上がる（交代してきた相手も含む）
+@pytest.mark.parametrize("situation, boosted", [("not_moved", False), ("moved", True), ("switched_in", True)])
+def test_payback_and_zoom_lens(situation, boosted):
+    user = make("カビゴン", ["しっぺがえし"], item="フォーカスレンズ")
+    target = make("カビゴン", ["つるぎのまい"])
+    trainer = Trainer([make("ハガネール", ["つるぎのまい"]), target])
+    battle = Battle(user, trainer, rng=random.Random(0))
+    battle.switch_in(trainer, 1)
+    if situation != "switched_in":
+        target.current_status.selected_move_this_turn = target.moves[0]
+        target.current_status.has_moved_this_turn = situation == "moved"
+    payback = user.moves[0]
+    assert payback.get_power(battle, user, target) == payback.power * (2 if boosted else 1)
+    assert user.held_item.get_accuracy_multiplier(battle, user, target) == (1.2 if boosted else 1.0)
+
+
+# なげつけるは、まもるで防がれた・外れた場合も持ち物を失う（リサイクルで取り戻せる扱い）
+@pytest.mark.parametrize("situation", ["protect", "miss"])
+def test_fling_loses_item_even_if_it_fails_to_hit(monkeypatch, situation):
+    monkeypatch.setattr(battle_module, "check_hit", lambda hitrate, rng: situation != "miss")
+    user = make("カビゴン", ["なげつける"], item="たべのこし")
+    target = make("カビゴン", ["つるぎのまい"])
+    target.current_status.is_protected = situation == "protect"
+    battle = Battle(user, target, rng=random.Random(0))
+    assert not battle.use_move(user, target, user.moves[0])["hit"]
+    assert user.item is None
+    assert user.consumed_item is not None
+    assert target.current_status.current_hp == target.status.hp
+
+
+# かわらわりは、ゴーストタイプ（効果なし）の相手の壁も壊す。まもるで防がれたら壊さない
+@pytest.mark.parametrize("name, is_protected, broken", [
+    ("ゲンガー", False, True), ("カビゴン", False, True), ("ゲンガー", True, False),
+])
+def test_brick_break_against_ghost(monkeypatch, name, is_protected, broken):
+    monkeypatch.setattr(battle_module, "check_hit", lambda hitrate, rng: True)
+    user = make("カビゴン", ["かわらわり"])
+    target = make(name, ["つるぎのまい"])
+    target.current_status.is_protected = is_protected
+    battle = Battle(user, target, rng=random.Random(0))
+    battle.set_screen(battle.trainer2, "reflect")
+    battle.set_screen(battle.trainer2, "light_screen")
+    battle.use_move(user, target, user.moves[0])
+    assert (battle.trainer2.reflect_turns_remaining == 0) is broken
+    assert (battle.trainer2.light_screen_turns_remaining == 0) is broken
+
+
+# ほろびのうたは、ぼうおんなら使った本人もカウントを受けない
+def test_perish_song_does_not_affect_soundproof_user():
+    user = make("カビゴン", ["ほろびのうた"], ability="ぼうおん")
+    target = make("カビゴン", ["つるぎのまい"])
+    battle = Battle(user, target, rng=random.Random(0))
+    battle.use_move(user, target, user.moves[0])
+    assert user.current_status.perish_turns_remaining == 0
+    assert target.current_status.perish_turns_remaining > 0
+
+
+# カウンターは、複数回攻撃の最後の1回分のダメージを2倍にして返す
+def test_counter_returns_last_hit_of_multi_hit_move(monkeypatch):
+    monkeypatch.setattr(battle_module, "check_hit", lambda hitrate, rng: True)
+    damages = iter([30, 20, 10])
+    monkeypatch.setattr(battle_module, "calculate_damage", lambda *args, **kwargs: next(damages))
+    monkeypatch.setattr(Battle, "roll_hit_count", lambda self, move: 3)
+    user = make("カビゴン", ["カウンター"])
+    attacker = make("カビゴン", ["ボーンラッシュ"])
+    battle = Battle(user, attacker, rng=random.Random(0))
+    battle.use_move(attacker, user, attacker.moves[0])
+    assert user.moves[0].get_fixed_damage(battle, user, attacker) == 20
