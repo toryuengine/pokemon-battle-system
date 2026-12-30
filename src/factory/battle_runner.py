@@ -73,8 +73,8 @@ class OpponentKnowledge:
             elif event.kind == "move":
                 move_id = event.data["move_id"]
                 record = self.records[event.data["party_index"]]
-                # わるあがき（-1）はセットの技ではないので数えない
-                if move_id >= 0 and move_id not in record.revealed_move_ids:
+                # わるあがき・ものまねで写した技・まねっこで出した溜め技の2ターン目は、セットの技ではないので数えない
+                if event.data["is_original"] and move_id not in record.revealed_move_ids:
                     record.revealed_move_ids.append(move_id)
             elif event.kind == "item":
                 record = self.records.setdefault(event.data["party_index"], _OpponentRecord([]))

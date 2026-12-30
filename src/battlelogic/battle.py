@@ -16,8 +16,16 @@ from pokemon import Pokemon, PokemonStatus
 from readpokemondata import load_type_data
 from trainer import Trainer
 
-# まねっこ・ものまねでコピーできない技のID（わるあがきは技一覧に存在しないため）
+# わるあがきのID（技一覧に存在しない技）
 STRUGGLE_ID = -1
+MIMIC_ID = 117  # ものまね
+# まねっこで出せない技のID（第4世代仕様）
+COPYCAT_UNCOPYABLE_MOVE_IDS = {
+    STRUGGLE_ID, 31, 33, 51, 65, 69,  # わるあがき・ミラーコート・きあいパンチ・こらえる・まもる・カウンター
+    96, 116, MIMIC_ID, 155, 169, 219,  # みきり・まねっこ・ものまね・みちづれ・ねごと・トリック
+}
+# ものまねで写せない技のID（第4世代仕様）
+MIMIC_UNCOPYABLE_MOVE_IDS = {STRUGGLE_ID, MIMIC_ID}
 # コピーした技のPPは元の最大PPに関わらず固定でこの値になる
 COPIED_MOVE_PP = 5
 
@@ -96,7 +104,7 @@ SPITE_PP_REDUCTION = 4
 FUTURE_SIGHT_DELAY = 3
 # のみこむの回復量（たくわえた回数ごとの最大HPに対する割合）
 SWALLOW_HEAL_RATIOS = {1: 1 / 4, 2: 1 / 2, 3: 1.0}
-# アンコールで固定できない技（アンコール自身）。まねっこ・ものまね・わるあがきも固定できない
+# アンコールで固定できない技（アンコール自身）。ものまね・わるあがきも固定できない
 ENCORE_ID = 164
 # みがわりで払うHPの、最大HPに対する割合
 SUBSTITUTE_HP_RATIO = 1 / 4
@@ -162,6 +170,10 @@ class Battle:
         # 今処理している攻撃を、みがわりが受け止めた相手（Noneなら無し）。攻撃で身代わりが壊れた場合も、
         # その攻撃の追加効果・持ち物の効果（おうじゃのしるし等）は本体に届かないため、攻撃の処理中だけ保持する
         self.substitute_absorbed_target = None
+
+        # 場で最後に使われた技のID（どちらが使ったかは問わない）。まねっこが出す技を決めるのに使う。
+        # まねっこ・ねごとが呼び出した技ではなく、まねっこ・ねごと自身を記録する。まだ誰も技を使っていなければNone
+        self.last_used_move_id = None
 
     # 双方が回復技しか選ばない等でHPが減らないケースがあるため、無限ループ防止に上限を設ける
     MAX_TURNS = 1000
@@ -361,7 +373,8 @@ class Battle:
         if self.can_act(pokemon, move):
             # こんらんの自傷等、行動できるかの判定で起きた変化を、技より前のイベントとして記録する
             self.record_state_changes()
-            self.record_event("move", side, {"party_index": party_index, "move_id": move.id})
+            self.record_event("move", side, {"party_index": party_index, "move_id": move.id,
+                                              "is_original": self.is_original_move(pokemon, move)})
             result = self.use_move(pokemon, self.get_opponent(pokemon), move)
             self.record_state_changes()
             self.record_event("move_result", side, dict(result))
@@ -477,7 +490,7 @@ class Battle:
         # はねやすめで無くしたひこうタイプは、場を退くと戻る
         # (変身した後にはねやすめを使った場合に、変身後のタイプで元の姿のタイプを上書きしないよう、変身より先に戻す)
         self.restore_roost_types(outgoing)
-        # まねっこでコピーした技・ものまねで変身した姿は、場を退くと元に戻る
+        # ものまねで写した技・へんしんで変身した姿は、場を退くと元に戻る
         # (トレースした後に変身した場合に、トレースした特性→トレースの順で戻るよう、トレースより先に戻す)
         self.restore_copied_state(outgoing)
         # トレースでコピーした特性は、場を退くと元のトレースに戻る
@@ -866,7 +879,7 @@ class Battle:
             status.encore_turns_remaining = 0
 
         # こだわり系の持ち物で技が固定されていれば、その技しか選べない（PPが尽きたらわるあがき）
-        # まねっこ等で固定された技が技構成から消えた・こだわり系の持ち物の効果が無くなった（はたきおとす・ぶきよう等）なら、固定を解除する
+        # ものまね等で固定された技が技構成から消えた・こだわり系の持ち物の効果が無くなった（はたきおとす・ぶきよう等）なら、固定を解除する
         locked_move = status.choice_locked_move
         if locked_move is not None:
             if attacker.held_item.locks_move and any(move is locked_move for move in attacker.moves):
@@ -1076,7 +1089,7 @@ class Battle:
         else:
             attacker.current_status.consecutive_move_count = 0
 
-        # まねっこがコピーできるよう、使った技のIDを記録しておく
+        # ものまね・アンコール・かなしばり等が参照できるよう、使った技のIDを記録しておく
         attacker.current_status.last_move_used_id = move.id
         # とっておきの判定用に、場に出てから技構成の中のどの技を使ったかを記録しておく
         if any(m is move for m in attacker.moves):
@@ -1092,6 +1105,20 @@ class Battle:
         if attacker.held_item.locks_move and any(m is move for m in attacker.moves):
             attacker.current_status.choice_locked_move = move
 
+        result = self._execute_move(attacker, defender, move, result, was_choice_locked=was_choice_locked)
+        # まねっこが参照するのは「前に使われた技」なので、技の処理が終わってから記録する
+        self.last_used_move_id = move.id
+        return result
+
+    # use_moveのうち、PPの消費・溜めターン・自分が瀕死になる処理・技の固定と、技の本体の処理
+    # まねっこが出す技もここを通すので、溜め技・げきりん等も普通に選んだときと同じように働く
+    # (その場合はconsumes_pp=False。出した技のPPは減らない)
+    # was_choice_lockedは、この技を出す前からこだわり系の持ち物で固定されていたか（ねごとの判定に使う）
+    def _execute_move(self, attacker: Pokemon, defender: Pokemon, move: BaseMove, result: dict,
+                      consumes_pp: bool = True, was_choice_locked: bool = False) -> dict:
+        is_releasing_charge = attacker.current_status.charging_move is move
+        is_continuing_rampage = attacker.current_status.rampage_move is move
+
         # ソーラービームは晴れの間だけ、溜めターンを省略していきなり攻撃する
         skip_charge_turn = move.id == SOLAR_BEAM_ID and self.get_effective_weather() == "sun"
 
@@ -1102,7 +1129,8 @@ class Battle:
 
         if move.requires_charge_turn and not is_releasing_charge and not skip_charge_turn:
             # 溜めターン: PPだけ消費し、攻撃せずに次のターンに備える（あなをほる等は回避状態にもなる）
-            self.consume_pp(attacker, defender, move)
+            if consumes_pp:
+                self.consume_pp(attacker, defender, move)
             attacker.current_status.charging_move = move
             if move.charge_is_invulnerable:
                 attacker.current_status.is_invulnerable = True
@@ -1115,7 +1143,7 @@ class Battle:
         elif is_continuing_rampage:
             # げきりん・あばれるの2ターン目以降は、PPを消費しない
             pass
-        else:
+        elif consumes_pp:
             # PPは命中/失敗に関わらず、使った時点で1消費する
             self.consume_pp(attacker, defender, move)
 
@@ -1141,6 +1169,9 @@ class Battle:
             # こだわり系の持ち物で固定された後（最初の1回は使える）・アンコール中は失敗する（第4世代仕様）
             if not was_choice_locked and attacker.current_status.encore_move is None:
                 result = self.perform_sleep_talk(attacker, defender, result)
+        elif move.copies_last_used_move:
+            # まねっこ: 場で最後に使われた技をその場で出す
+            result = self.perform_copycat(attacker, defender, move, result)
         elif move.is_delayed_attack:
             # みらいよち: このターンは攻撃せず、2ターン後に攻撃する
             result = self.perform_future_sight(attacker, defender, move, result)
@@ -1613,7 +1644,7 @@ class Battle:
             return True
         # いたみわけ・いえき等は相手のHP・特性・技・持ち物を直接書き換えるので、相手に向けた効果として防がれる
         if kind in ("pain_split", "suppress_ability", "force_switch", "taunt", "encore", "disable", "torment",
-                    "nightmare", "mean_look", "trick", "spite", "leech_seed", "yawn", "attract"):
+                    "nightmare", "mean_look", "trick", "spite", "leech_seed", "yawn", "attract", "mimic"):
             return True
         if kind == "curse" and attacker is not None and self.is_ghost_type(attacker):
             return True
@@ -1848,12 +1879,33 @@ class Battle:
     def perform_suppress_ability(self, target: Pokemon):
         target.current_status.is_ability_suppressed = True
 
-    # まねっこ: targetが直前に使った技を、attackerの技構成の中のmimic_move(まねっこ自身)の枠にコピーする
-    # コピーした技のPPは固定5。targetがまだ技を使っていない場合や、コピー不可の技(わるあがき)なら失敗する
+    # まねっこ: 場で最後に使われた技（自分が使った技も含む）を、その場で出す
+    # まだ誰も技を使っていない、または出せない技（まもる・カウンター・ねごと等）なら失敗する
+    # 命中・まもる・みがわり等は普通の技と同じ処理を通す。出した技のPPの代わりに、まねっこのPPが減る
+    def perform_copycat(self, attacker: Pokemon, defender: Pokemon, copycat_move: BaseMove, result: dict) -> dict:
+        move_id = self.last_used_move_id
+        if move_id is None or move_id in COPYCAT_UNCOPYABLE_MOVE_IDS:
+            return result
+
+        called_move = create_move(move_id)
+        # プレッシャーの相手に向けた技を出したら、まねっこのPPが余分に減る（1はまねっこを使った時点で消費済み）
+        if (self.get_ability(defender).increases_opponent_pp_usage
+                and self.is_move_blocked_by_protect(called_move, attacker)):
+            copycat_move.current_pp = max(0, copycat_move.current_pp - 1)
+        # きりふだの威力・おんねんのように技の残りPPを使う処理は、まねっこのPPで行う
+        called_move.current_pp = copycat_move.current_pp
+        result = self._execute_move(attacker, defender, called_move, result, consumes_pp=False)
+        copycat_move.current_pp = min(copycat_move.current_pp, called_move.current_pp)
+        return result
+
+    # ものまね: targetが直前に使った技を、attackerの技構成の中のmimic_move(ものまね自身)の枠に写し、次から使えるようにする
+    # 写した技のPPは固定5。targetがまだ技を使っていない、写せない技(わるあがき・ものまね)、既に覚えている技なら失敗する
     # 場を退くと元の技構成に戻る（Battle.restore_copied_state）
     def perform_mimic(self, attacker: Pokemon, target: Pokemon, mimic_move: BaseMove):
         last_move_id = target.current_status.last_move_used_id
-        if last_move_id is None or last_move_id == STRUGGLE_ID:
+        if last_move_id is None or last_move_id in MIMIC_UNCOPYABLE_MOVE_IDS:
+            return
+        if any(move.id == last_move_id for move in attacker.moves):
             return
 
         for index, move in enumerate(attacker.moves):
@@ -1865,7 +1917,7 @@ class Battle:
                 attacker.moves[index] = copied_move
                 break
 
-    # ものまね: attackerがtargetに変身する。タイプ・実数値(HPを除く)・技構成(各PP5)・特性をコピーする
+    # へんしん（今のデータには使うセットが無い）: attackerがtargetに変身する。タイプ・実数値(HPを除く)・技構成(各PP5)・特性をコピーする
     # 現在HP・状態異常・持ち物はコピーしない
     # 場を退くと元の姿（タイプ・特性・実数値・技構成）に戻る（Battle.restore_copied_state）
     def perform_transform(self, attacker: Pokemon, target: Pokemon):
@@ -1911,14 +1963,14 @@ class Battle:
             copied_moves.append(copied_move)
         attacker.moves = copied_moves
 
-    # まねっこ・ものまねで技構成が変わる前の技構成を残しておく（既にコピー・変身していれば、最初の技構成のまま）
-    # 技のインスタンスごと残すので、まねっこ自身などの減ったPPも元に戻した時にそのまま残る
+    # ものまね・へんしんで技構成が変わる前の技構成を残しておく（既にコピー・変身していれば、最初の技構成のまま）
+    # 技のインスタンスごと残すので、ものまね自身などの減ったPPも元に戻した時にそのまま残る
     def save_moves_before_copy(self, pokemon: Pokemon):
         if pokemon.current_status.moves_before_copy is None:
             pokemon.current_status.moves_before_copy = list(pokemon.moves)
 
-    # まねっこでコピーした技・ものまねで変身した姿を、コピー・変身する前に戻す（場を退く時に呼ぶ）
-    # 第4世代仕様: 交代で手持ちに戻ると、コピーした技はまねっこに、変身した姿は元の姿に戻る
+    # ものまねで写した技・へんしんで変身した姿を、コピー・変身する前に戻す（場を退く時に呼ぶ）
+    # 第4世代仕様: 交代で手持ちに戻ると、写した技はものまねに、変身した姿は元の姿に戻る
     def restore_copied_state(self, pokemon: Pokemon):
         status = pokemon.current_status
         if status.moves_before_copy is not None:
@@ -1929,6 +1981,13 @@ class Battle:
             status.form_before_transform = None
             # 変身した後にパワートリックで入れ替えていても、入れ替えたのは変身後の実数値なので、元の姿では入れ替えていない
             status.is_power_trick_active = False
+
+    # moveがpokemonの元の技構成の技かどうか（ものまねで写した技・まねっこで出した溜め技の2ターン目・わるあがき等ならFalse）
+    def is_original_move(self, pokemon: Pokemon, move: BaseMove) -> bool:
+        original_moves = pokemon.current_status.moves_before_copy
+        if original_moves is None:
+            original_moves = pokemon.moves
+        return any(original_move is move for original_move in original_moves)
 
     # とんぼがえり: 攻撃したpokemon自身が、手持ちの生きている個体に強制的に交代する
     # (交代先はswitch_policyではなく、瀕死のときと同じreplacement_policyに聞く)
@@ -2183,7 +2242,7 @@ class Battle:
         target.current_status.taunt_turns_remaining = self.rng.randint(*TAUNT_TURNS_RANGE)
 
     # アンコール: 相手が直前に使った技を、4〜8ターンの間それしか出せなくする
-    # 既にアンコール状態、まだ技を使っていない、その技のPPが無い、固定できない技（アンコール・まねっこ・ものまね・
+    # 既にアンコール状態、まだ技を使っていない、その技のPPが無い、固定できない技（アンコール・ものまね・
     # わるあがき）なら失敗する
     def perform_encore(self, target: Pokemon):
         status = target.current_status
@@ -2192,7 +2251,7 @@ class Battle:
         move = self.find_last_used_move(target)
         if move is None or move.current_pp <= 0 or move.id == ENCORE_ID:
             return
-        if any(effect[0] in ("mimic", "transform") for effect in move.effects):
+        if move.id == MIMIC_ID:
             return
         status.encore_move = move
         status.encore_turns_remaining = self.rng.randint(*ENCORE_TURNS_RANGE)

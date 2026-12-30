@@ -75,6 +75,9 @@ class BaseMove:
         # ねごとで呼び出せない技（ねごと自身・きあいパンチ等）はサブクラス側でTrueに上書きする（溜め技は自動的に除外する）
         self.cannot_be_called_by_sleep_talk = False
 
+        # 場で最後に使われた技をその場で出す技（まねっこ）はサブクラス側でTrueに上書きする
+        self.copies_last_used_move = False
+
         # 使ったターンにはダメージを与えず、2ターン後のターン終了時に攻撃する技（みらいよち）はサブクラス側でTrueに上書きする
         self.is_delayed_attack = False
 
@@ -128,8 +131,8 @@ class BaseMove:
         #   ("set_weather", weather)  天候を変える（"sun"/"rain"/"sandstorm"/"hail"）
         #   ("set_hazard", hazard_type)  相手の場に罠を設置する（"stealth_rock"/"spikes"/"toxic_spikes"）
         #   ("set_screen", screen_type)  自分の場に壁を張る（"reflect"/"light_screen"）
-        #   ("mimic",)     相手が直前に使った技を自分の技としてコピーする（まねっこ）
-        #   ("transform",) 相手の見た目・実数値(HP以外)・技・特性をコピーして変身する（ものまね）
+        #   ("mimic",)     相手が直前に使った技を自分の技として写す（ものまね）
+        #   ("transform",) 相手の見た目・実数値(HP以外)・技・特性をコピーして変身する（へんしん。今のデータには使う技が無い）
         #   ("self_switch",) 攻撃後、自分から手持ちの生きている次の1体に強制的に交代する（とんぼがえり）
         #   ("type_change_resist",) 自分のタイプを、直前に受けた技のタイプを半減/無効にするタイプに変える（テクスチャー2）
         #   ("identify",)  相手を見破る。相手の回避ランクを無視し、ゴーストタイプの無効化も無視する（みやぶる）

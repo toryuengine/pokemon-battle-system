@@ -115,8 +115,8 @@ from move.move_112 import DreamEater
 from move.move_113 import PerishSong
 from move.move_114 import MeanLook
 from move.move_115 import EnergyBall
-from move.move_116 import Mimic
-from move.move_117 import Transform
+from move.move_116 import Copycat
+from move.move_117 import Mimic
 from move.move_118 import Hypnosis
 from move.move_119 import Thunderbolt
 from move.move_120 import ChargeBeam
@@ -391,8 +391,8 @@ _MOVE_CLASSES = {
     113: PerishSong,
     114: MeanLook,
     115: EnergyBall,
-    116: Mimic,
-    117: Transform,
+    116: Copycat,
+    117: Mimic,
     118: Hypnosis,
     119: Thunderbolt,
     120: ChargeBeam,

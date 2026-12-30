@@ -12,6 +12,7 @@ from battlelogic import battle as battle_module
 from battlelogic import damage as damage_module
 from battlelogic.battle import Battle
 from battlelogic.damage import calculate_damage, get_weather_power_multiplier
+from factory.battle_runner import OpponentKnowledge
 from item.itemfactory import create_item
 from move.movefactory import create_move
 from pokemon import Pokemon
@@ -480,11 +481,11 @@ def test_sticky_hold_does_not_prevent_bug_bite(move_name):
     assert not [event for event in battle.events if event.kind == "ability"]
 
 
-# ---- まねっこ・ものまね ----
+# ---- ものまね・へんしん ----
 
-# まねっこでコピーした技は、交代して手持ちに戻ると元のまねっこに戻る（まねっこを使って減ったPPもそのまま）
+# ものまねで写した技は、交代して手持ちに戻ると元のものまねに戻る（ものまねを使って減ったPPもそのまま）
 def test_mimic_reverts_on_switch_out():
-    mimicker = make("バリヤード", ["サイコキネシス", "まねっこ"])
+    mimicker = make("バリヤード", ["サイコキネシス", "ものまね"])
     bench = make("カビゴン", ["のしかかり"])
     target = make("カビゴン", ["じしん"])
     battle = Battle(Trainer([mimicker, bench]), Trainer([target]), rng=random.Random(0))
@@ -502,9 +503,11 @@ def test_mimic_reverts_on_switch_out():
     assert mimicker.current_status.moves_before_copy is None
 
 
-# ものまねで変身した姿（タイプ・特性・実数値・技構成）は、交代して手持ちに戻ると元に戻る
+# へんしんで変身した姿（タイプ・特性・実数値・技構成）は、交代して手持ちに戻ると元に戻る
 def test_transform_reverts_on_switch_out():
-    transformer = make("バリヤード", ["ものまね"], ability="ぼうおん")
+    transformer = make("バリヤード", ["つるぎのまい"], ability="ぼうおん")
+    # へんしんを使うセットは無いので、効果だけを付けた技で代用する
+    transformer.moves[0].effects = [("transform",)]
     bench = make("カビゴン", ["のしかかり"])
     target = make("カビゴン", ["じしん", "のしかかり"], ability="めんえき")
     battle = Battle(Trainer([transformer, bench]), Trainer([target]), rng=random.Random(0))
@@ -524,7 +527,7 @@ def test_transform_reverts_on_switch_out():
 # 交代すると入れ替える前の元の実数値に戻る
 @pytest.mark.parametrize("power_trick_before_transform", [True, False])
 def test_transform_with_power_trick_reverts_to_original_stats(power_trick_before_transform):
-    transformer = make("バリヤード", ["ものまね"])
+    transformer = make("バリヤード", ["サイコキネシス"])
     bench = make("カビゴン", ["のしかかり"])
     target = make("カビゴン", ["じしん"])
     battle = Battle(Trainer([transformer, bench]), Trainer([target]), rng=random.Random(0))
@@ -834,3 +837,175 @@ def test_encored_move_becomes_struggle_when_not_selectable(restriction):
         assert selected.id == battle_module.STRUGGLE_ID
         assert battle.get_selectable_moves(user) == ([], True)
     assert status.encore_move is user.moves[0]
+
+
+# まねっこは、場で最後に使われた技をその場で出す。技構成は変わらず、減るのはまねっこのPPだけ
+def test_copycat_uses_last_move_on_the_spot():
+    user = make("バリヤード", ["まねっこ"])
+    target = make("ハガネール", ["つるぎのまい"])
+    battle = Battle(user, target, rng=random.Random(0))
+    copycat = user.moves[0]
+    battle.use_move(target, user, target.moves[0])
+    battle.use_move(user, target, copycat)
+
+    assert battle.get_stages(user).atk == 2
+    assert user.moves == [copycat]
+    assert copycat.current_pp == copycat.pp - 1
+    assert target.moves[0].current_pp == target.moves[0].pp - 1
+
+
+# まねっこは、自分が最後に使った技も出す。続けて使うと、最後に使われた技がまねっこなので失敗する
+def test_copycat_copies_own_move_but_not_itself():
+    user = make("バリヤード", ["つるぎのまい", "まねっこ"])
+    target = make("ハガネール", ["つるぎのまい"])
+    battle = Battle(user, target, rng=random.Random(0))
+    battle.use_move(user, target, user.moves[0])
+    battle.use_move(user, target, user.moves[1])
+    assert battle.get_stages(user).atk == 4
+    battle.get_stages(user).atk = 0
+    battle.use_move(user, target, user.moves[1])
+    assert battle.get_stages(user).atk == 0
+
+
+# まねっこは、まだ誰も技を使っていない・出せない技の後では失敗する
+@pytest.mark.parametrize("move_name", [
+    None, "わるあがき", "まねっこ", "ものまね", "ねごと", "まもる", "みきり", "こらえる", "カウンター", "ミラーコート",
+    "きあいパンチ", "みちづれ", "トリック",
+])
+def test_copycat_fails_for_uncopyable_moves(monkeypatch, move_name):
+    user = make("バリヤード", ["まねっこ"])
+    target = make("ハガネール", ["つるぎのまい"])
+    battle = Battle(user, target, rng=random.Random(0))
+    if move_name is not None:
+        battle.last_used_move_id = -1 if move_name == "わるあがき" else move_id_of(move_name)
+
+    def fail(move_id):
+        raise AssertionError("技を出してはいけない")
+
+    monkeypatch.setattr(battle_module, "create_move", fail)
+    assert not battle.use_move(user, target, user.moves[0])["hit"]
+    assert user.moves[0].current_pp == user.moves[0].pp - 1
+
+
+# まねっこで出した技も、まもる・みがわりで普通の技と同じように防がれる
+def test_copycat_respects_protect_and_substitute(monkeypatch):
+    monkeypatch.setattr(battle_module, "check_hit", lambda hitrate, rng: True)
+    user = make("バリヤード", ["まねっこ"])
+    target = make("ハガネール", ["つるぎのまい"])
+    battle = Battle(user, target, rng=random.Random(0))
+
+    battle.last_used_move_id = move_id_of("サイコキネシス")
+    target.current_status.is_protected = True
+    assert battle.use_move(user, target, user.moves[0])["blocked_by_protect"]
+
+    target.current_status.is_protected = False
+    target.current_status.substitute_hp = 500
+    battle.last_used_move_id = move_id_of("サイコキネシス")
+    assert battle.use_move(user, target, user.moves[0])["hit_substitute"]
+    battle.last_used_move_id = move_id_of("どくどく")
+    assert battle.use_move(user, target, user.moves[0])["blocked_by_substitute"]
+    assert target.current_status.current_hp == target.status.hp
+
+
+# まねっこで溜め技を出すと、次のターンに攻撃する。その間もまねっこ以外のPPは減らず、
+# 溜め技の2ターン目は元の技構成の技として記録しない
+def test_copycat_charge_move_attacks_next_turn(monkeypatch):
+    monkeypatch.setattr(battle_module, "check_hit", lambda hitrate, rng: True)
+    user = make("バリヤード", ["まねっこ"])
+    target = make("ハガネール", ["つるぎのまい"])
+    battle = Battle(user, target, rng=random.Random(0))
+    battle.last_used_move_id = move_id_of("あなをほる")
+
+    battle.execute_move_action(user, battle.select_move(user))
+    assert user.current_status.is_invulnerable
+    assert target.current_status.current_hp == target.status.hp
+    battle.execute_move_action(user, battle.select_move(user))
+    assert not user.current_status.is_invulnerable
+    assert target.current_status.current_hp < target.status.hp
+    assert battle.select_move(user) is user.moves[0]
+    assert user.moves[0].current_pp == user.moves[0].pp - 1
+    moves = [(event.data["move_id"], event.data["is_original"]) for event in battle.events if event.kind == "move"]
+    assert moves == [(move_id_of("まねっこ"), True), (move_id_of("あなをほる"), False)]
+
+
+# まねっこでげきりんを出すと、普通に使ったときと同じように固定され、最後にこんらんする
+def test_copycat_rampage_locks_then_confuses(monkeypatch):
+    monkeypatch.setattr(battle_module, "check_hit", lambda hitrate, rng: True)
+    user = make("バリヤード", ["まねっこ"])
+    target = make("カビゴン", ["つるぎのまい"], level=100)
+    battle = Battle(user, target, rng=random.Random(0))
+    battle.last_used_move_id = move_id_of("げきりん")
+    battle.use_move(user, target, user.moves[0])
+    turns = 1
+    while user.current_status.rampage_move is not None:
+        battle.use_move(user, target, battle.select_move(user))
+        turns += 1
+    assert turns in (2, 3)
+    assert user.current_status.confusion_turns_remaining > 0
+    assert user.moves[0].current_pp == user.moves[0].pp - 1
+
+
+# まねっこでプレッシャーの相手に向けた技を出すと、まねっこのPPが2減る（自分に向けた技なら1）
+@pytest.mark.parametrize("move_name, cost", [("サイコキネシス", 2), ("つるぎのまい", 1)])
+def test_copycat_pressure(move_name, cost):
+    user = make("バリヤード", ["まねっこ"])
+    target = make("ハガネール", ["つるぎのまい"], ability="プレッシャー")
+    battle = Battle(user, target, rng=random.Random(0))
+    battle.last_used_move_id = move_id_of(move_name)
+    battle.use_move(user, target, user.moves[0])
+    assert user.moves[0].current_pp == user.moves[0].pp - cost
+
+
+# ものまねは、相手が直前に使った技を写すだけで、変身はしない。写した技のPPは5
+def test_mimic_copies_only_the_move():
+    user = make("バリヤード", ["サイコキネシス", "ものまね"])
+    target = make("カビゴン", ["じしん"], ability="めんえき")
+    battle = Battle(user, target, rng=random.Random(0))
+    before = (user.type1, user.type2, user.ability, user.status)
+    battle.use_move(target, user, target.moves[0])
+    user.current_status.current_hp = user.status.hp
+    battle.use_move(user, target, user.moves[1])
+    assert [move.id for move in user.moves] == [move_id_of("サイコキネシス"), move_id_of("じしん")]
+    assert user.moves[1].current_pp == 5
+    assert (user.type1, user.type2, user.ability, user.status) == before
+
+
+# ものまねは、写せない技・既に覚えている技・まもる・みがわりの相手には失敗する
+@pytest.mark.parametrize("situation", ["no_move", "struggle", "mimic", "known", "protect", "substitute"])
+def test_mimic_fails(situation):
+    user = make("バリヤード", ["サイコキネシス", "ものまね"])
+    target = make("カビゴン", ["じしん"])
+    battle = Battle(user, target, rng=random.Random(0))
+    last_move_ids = {"no_move": None, "struggle": -1, "mimic": move_id_of("ものまね"),
+                     "known": move_id_of("サイコキネシス")}
+    target.current_status.last_move_used_id = last_move_ids.get(situation, move_id_of("じしん"))
+    target.current_status.is_protected = situation == "protect"
+    target.current_status.substitute_hp = 50 if situation == "substitute" else 0
+    original_moves = list(user.moves)
+    battle.use_move(user, target, user.moves[1])
+    assert user.moves == original_moves
+
+
+# ものまねで写した技は、相手のセットの技として観測に入らない
+def test_mimicked_move_is_not_revealed_as_set_move():
+    user = make("バリヤード", ["ものまね"])
+    battle = Battle(user, make("カビゴン", ["じしん"], level=1), rng=random.Random(0))
+    battle.record_switch_in(battle.trainer1, "lead")
+    battle.pokemon2.current_status.last_move_used_id = move_id_of("じしん")
+    battle.execute_move_action(user, user.moves[0])
+    battle.execute_move_action(user, user.moves[0])
+    moves = [event.data["move_id"] for event in battle.events if event.kind == "move"]
+    assert moves == [move_id_of("ものまね"), move_id_of("じしん")]
+
+    knowledge = OpponentKnowledge(1)
+    knowledge.update(battle)
+    assert knowledge.records[0].revealed_move_ids == [move_id_of("ものまね")]
+
+
+# とっておきをまねっこで出しても、自分がとっておきを覚えていなければ失敗する
+def test_copycat_last_resort_fails():
+    user = make("バリヤード", ["まねっこ"])
+    target = make("カビゴン", ["つるぎのまい"])
+    battle = Battle(user, target, rng=random.Random(0))
+    battle.last_used_move_id = move_id_of("とっておき")
+    assert not battle.use_move(user, target, user.moves[0])["hit"]

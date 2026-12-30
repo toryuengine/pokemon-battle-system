@@ -11,7 +11,8 @@ class LastResort(BaseMove):
 
     def try_execute(self, battle, attacker, defender) -> bool:
         other_moves = [move for move in attacker.moves if move.id != self.id]
-        if not other_moves:
+        # まねっこで出した場合は、自分がとっておきを覚えていないと失敗する
+        if not other_moves or len(other_moves) == len(attacker.moves):
             return False
         used_move_ids = attacker.current_status.used_move_ids
         return all(move.id in used_move_ids for move in other_moves)
