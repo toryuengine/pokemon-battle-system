@@ -11,6 +11,7 @@ from battlelogic.type_chart import (TYPE_ID_FLYING, TYPE_ID_GHOST, TYPE_ID_NORMA
                                     get_multiplier)
 from move.base_move import CATEGORY_PHYSICAL, CATEGORY_SPECIAL, CATEGORY_STATUS, DREAM_EATER_MOVE_ID, BaseMove
 from move.movefactory import create_move
+from move.recharge import Recharge
 from move.struggle import Struggle
 from pokemon import Pokemon, PokemonStatus
 from readpokemondata import load_type_data
@@ -873,6 +874,9 @@ class Battle:
         # げきりん・あばれるで固定されていれば、固定が終わるまでその技を出し続ける
         if status.rampage_move is not None:
             return status.rampage_move
+        # はかいこうせん等の反動で動けないターンは、技を選ばない（本編では選ぶ画面が出ない）
+        if status.must_recharge:
+            return Recharge()
 
         # アンコールで固定されていれば、その技しか選べない（PPが尽きるか技構成から消えたらアンコールが解ける）
         # その技が かなしばり・ちょうはつ・いちゃもんで使えない間は、わるあがきになる（アンコールは解けない）
@@ -910,7 +914,7 @@ class Battle:
         return [move for move in pokemon.moves if move.current_pp > 0 and self.is_move_selectable(pokemon, move)]
 
     # pokemonがこのターンに出せる技の一覧と、それが固定されているか（選ぶ余地が無いか）を、状態を書き換えずに返す。
-    # select_moveと同じ順で判定する（溜め技・げきりん等→アンコール→こだわり系→制限）。一覧が空ならわるあがき。
+    # select_moveと同じ順で判定する（溜め技・げきりん等→反動→アンコール→こだわり系→制限）。一覧が空ならわるあがき。
     # Agentに「このターンに選べる行動」を見せるために使う
     def get_selectable_moves(self, pokemon: Pokemon) -> Tuple[List[BaseMove], bool]:
         status = pokemon.current_status
@@ -918,6 +922,8 @@ class Battle:
             return [status.charging_move], True
         if status.rampage_move is not None:
             return [status.rampage_move], True
+        if status.must_recharge:
+            return [Recharge()], True
         encore_move = status.encore_move
         if encore_move is not None and encore_move.current_pp > 0 and any(move is encore_move for move in pokemon.moves):
             if self.is_move_selectable(pokemon, encore_move):

@@ -311,3 +311,23 @@ def test_light_clay_is_not_visible_from_screens():
     # 5ターン経っても残っていれば、そこで初めてひかりのねんどと分かる
     assert observe_side("ひかりのねんど", 5).reflect_elapsed_turns == 5
     assert observe_side("たべのこし", 5).reflect_elapsed_turns is None
+
+
+# 反動で動けないターンは、交代も技も Agent に聞かない。次のターンからはまた聞く
+def test_agent_is_not_asked_while_recharging():
+    agent = RecordingAgent()
+    side, trainer, battle = make_battle(agent)
+    pokemon = trainer.active
+    pokemon.current_status.must_recharge = True
+
+    assert battle.choose_switch(trainer) is None
+    move = battle.select_move(pokemon)
+    assert agent.observations == []
+    assert battle.get_selectable_moves(pokemon)[1] is True
+
+    # そのターンは動けず、反動が解ける。どの技のPPも減らない
+    battle.execute_move_action(pokemon, move)
+    assert [event.kind for event in battle.events] == ["cant_move"]
+    assert all(m.current_pp == m.pp for m in pokemon.moves)
+    battle.choose_switch(trainer)
+    assert len(agent.observations) == 1
