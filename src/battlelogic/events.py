@@ -8,7 +8,8 @@ from typing import Optional
 #   "switch_in"   場に出た。party_index・pokemon_id・indivisual_id・reason
 #                 (reasonは"lead"（対戦開始）/"manual"（手動交代）/"faint"/"u_turn"/"baton_pass"/"forced"（ほえる等）)
 #   "turn_start"  ターンの始まり（dataは空）
-#   "move"        技を出そうとした。party_index・move_id（選んだ技。わるあがきは-1）
+#   "move"        技を出そうとした。party_index・move_id（選んだ技。わるあがきは-1）・
+#                 is_original（元の技構成の技か。ものまねで写した技・まねっこで出した溜め技の2ターン目・わるあがき等ならFalse）
 #   "move_result" 技を出した結果。use_moveが返す結果（hit・damage・effectiveness・hit_count等）をそのまま入れる
 #   "cant_move"   ねむり・まひ・ひるみ等で行動できなかった。party_index
 #   "hp"          HPが変わった。party_index・before・after・max_hp

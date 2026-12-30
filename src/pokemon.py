@@ -49,7 +49,7 @@ class CurrentStatus:
     # こんらん状態の残りターン数（0なら混乱していない）。どく・まひ等のstatus_conditionとは別枠で、
     # 他の状態異常と重複する。交代すると解除される
     confusion_turns_remaining: int = 0
-    # 直前に使った技のID（まねっこがコピーする対象を判定するために使う）。まだ何も使っていなければNone
+    # 直前に使った技のID（ものまね・アンコール・かなしばり・うらみ等の対象を判定するために使う）。まだ何も使っていなければNone
     last_move_used_id: Optional[int] = None
     # 直前に受けたダメージ技のタイプ（テクスチャー2が変化先を判定するために使う）。まだ受けていなければNone
     last_hit_by_type: Optional[str] = None
@@ -74,10 +74,10 @@ class CurrentStatus:
     is_ability_suppressed: bool = False
     # トレースで相手の特性をコピーする前の、元の特性（トレースのインスタンス）。場を退くと元に戻す
     ability_before_trace: Optional[BaseAbility] = None
-    # まねっこでコピーする・ものまねで変身する前の技構成（技のインスタンスのリスト。PPの減り具合もそのまま持つ）。
+    # ものまねで技を写す・へんしんで変身する前の技構成（技のインスタンスのリスト。PPの減り具合もそのまま持つ）。
     # Noneならコピー・変身していない。場を退くと元に戻す
     moves_before_copy: Optional[List[BaseMove]] = None
-    # ものまねで変身する前のタイプ・特性・実数値 (type1, type2, ability, PokemonStatus)。Noneなら変身していない。
+    # へんしんで変身する前のタイプ・特性・実数値 (type1, type2, ability, PokemonStatus)。Noneなら変身していない。
     # 場を退くと元に戻す
     form_before_transform: Optional[tuple] = None
     # こだわりハチマキ・こだわりメガネ・こだわりスカーフで固定された技のインスタンス。Noneなら固定されていない。

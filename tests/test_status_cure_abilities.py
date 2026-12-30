@@ -144,9 +144,11 @@ def test_trace_into_immunity_cures_poison():
     assert tracer.current_status.status_condition is None
 
 
-# ものまね（へんしん）でふみんをコピーすると、行動の後にねむりが治る
+# へんしんでふみんをコピーすると、行動の後にねむりが治る
 def test_transform_into_insomnia_cures_sleep(monkeypatch):
-    transformer = make("カビゴン", ["ものまね"])
+    transformer = make("カビゴン", ["つるぎのまい"])
+    # へんしんを使うセットは無いので、効果だけを付けた技で代用する
+    transformer.moves[0].effects = [("transform",)]
     target = make("ハガネール", ["だましうち"], ability="ふみん")
     battle = Battle(transformer, target, rng=random.Random(0))
     afflict(transformer, "sleep")
