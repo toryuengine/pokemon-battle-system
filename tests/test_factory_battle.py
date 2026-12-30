@@ -260,3 +260,24 @@ def test_get_selectable_moves():
     active.item = create_item(item_id_of("こだわりハチマキ"))
     active.moves[2].current_pp = 0
     assert battle.get_selectable_moves(active) == ([], True)
+
+
+# もうどくは、観測（自分側・相手側）と状態異常の出来事で、どくと区別される
+@pytest.mark.parametrize("badly, expected", [(True, "toxic"), (False, "poison")])
+def test_badly_poisoned_is_distinguished_in_observation(badly, expected):
+    agent = RecordingAgent()
+    side, trainer, battle = make_battle(agent)
+    battle.record_switch_in(battle.trainer2, "lead")
+    # 両方の場の個体を（もう）どくにする
+    for pokemon in (battle.pokemon1, battle.pokemon2):
+        pokemon.current_status.status_condition = "poison"
+        pokemon.current_status.toxic_counter = 1 if badly else 0
+    battle.record_state_changes()
+
+    battle.choose_switch(trainer)
+
+    observation = agent.observations[0]
+    assert observation.own_active.status_condition == expected
+    assert observation.opponent_active.status_condition == expected
+    status_events = [event.data for event in observation.new_events if event.kind == "status"]
+    assert status_events == [{"before": None, "after": expected}] * 2

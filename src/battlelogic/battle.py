@@ -1595,8 +1595,8 @@ class Battle:
         for side, trainer in ((1, self.trainer1), (2, self.trainer2)):
             for index, pokemon in enumerate(trainer.party):
                 item_id = pokemon.item.id if pokemon.item is not None else None
-                snapshot[(side, index)] = (pokemon.current_status.current_hp, pokemon.current_status.status_condition,
-                                           item_id)
+                snapshot[(side, index)] = (pokemon.current_status.current_hp,
+                                           pokemon.current_status.visible_status_condition, item_id)
         return snapshot
 
     # 前回記録した時点からの、HP・状態異常・持ち物の変化をイベントとして記録する
