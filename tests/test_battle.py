@@ -671,3 +671,17 @@ def test_future_sight_hits_after_status_damage(monkeypatch):
     battle.process_end_of_turn()
     # どくでHPが1/2以下になってオボンのみで回復してから、みらいよちを受けるので倒れない
     assert target.current_status.current_hp == max_hp // 4 - max_hp // 8
+
+
+# ---- Issueに登録したバグ（53・51・57・58・48）の再現テスト ----
+
+# じたばた・きしかいせいの威力は、残りHP×64÷最大HP（切り捨て）で決まる（最大HP271での境目）
+@pytest.mark.parametrize("current_hp, power", [
+    (1, 200), (8, 200), (9, 150), (25, 150), (26, 100), (55, 100), (56, 80), (93, 80),
+    (94, 40), (182, 40), (183, 20), (271, 20),
+])
+def test_hp_based_power_thresholds(current_hp, power):
+    user = make("カビゴン", ["じたばた"])
+    user.status.hp = 271
+    user.current_status.current_hp = current_hp
+    assert damage_module.get_hp_based_power(user) == power
