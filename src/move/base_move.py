@@ -56,7 +56,7 @@ class BaseMove:
         self.min_hits = 1
         self.max_hits = 1
 
-        # 使うと次のターン反動で行動不能になる技（はかいこうせん等）はサブクラス側でTrueに上書きする
+        # 当たると次のターン反動で行動不能になる技（はかいこうせん等）はサブクラス側でTrueに上書きする
         self.requires_recharge = False
 
         # 1ターン目に溜めて2ターン目に攻撃する技（ソーラービーム等）はサブクラス側でTrueに上書きする
