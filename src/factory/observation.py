@@ -137,6 +137,9 @@ class SideConditions:
 # 対戦の経過のうち、プレイヤーに見える出来事（battlelogic.events.BattleEvent から、見えない情報を除いたもの）
 # ownerは"own"（自分の側）/"opponent"（相手の側）/None（場全体）。kindとdataはBattleEventとほぼ同じだが:
 #   "switch_in"   pokemon_id・reason（セットの番号 indivisual_id は入れない）
+#   "move"        move_id（実際に出した技）・is_original（元のセットの技か）
+#   "called_move" move_id（ねごと・まねっこで呼び出した技）・is_original
+#   "cant_move"   ちょうはつ等で技を出せなかったときだけ、move_id（出せなかった技）・is_original が入る
 #   "move_result" damage を入れない（相手に与えたダメージの実数は見えない。HPの変化は"hp"で分かる）
 #   "hp"          自分の側は before・after・max_hp、相手の側は before_ratio・after_ratio（0〜1）だけ
 #   "ability"     ability_id・is_original（特性が発動して判明した）

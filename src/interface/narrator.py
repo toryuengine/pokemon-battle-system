@@ -42,12 +42,16 @@ class Narrator:
             if event.owner == OWNER_OPPONENT:
                 return f"相手は {pokemon_name(data['pokemon_id'])} を くりだした！"
             return f"ゆけっ！ {pokemon_name(data['pokemon_id'])}！"
-        if kind == "move":
+        # ねごと・まねっこで呼び出した技（called_move）も、本編と同じく続けて「〇〇 の △△！」と出す
+        if kind in ("move", "called_move"):
             self._last_move_id = data["move_id"]
             return f"{self._name(event)} の {move_name(data['move_id'])}！"
         if kind == "move_result":
             return self._move_result(data)
         if kind == "cant_move":
+            # ちょうはつ・かなしばり等で出せなかったときは、出せなかった技の名前も出る
+            if "move_id" in data:
+                return f"{self._name(event)} は {move_name(data['move_id'])}が 出せない！"
             return f"{self._name(event)} は 動けない！"
         if kind == "hp":
             if "before_ratio" in data:
