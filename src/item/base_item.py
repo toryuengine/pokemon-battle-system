@@ -109,7 +109,7 @@ class BaseItem:
     # ---- 命中 ----
 
     # 持ち主が使う技の命中率に掛かる倍率
-    def get_accuracy_multiplier(self, attacker, defender) -> float:
+    def get_accuracy_multiplier(self, battle, attacker, defender) -> float:
         return 1.0
 
     # 持ち主に向けられた技の命中率に掛かる倍率
