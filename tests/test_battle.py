@@ -1009,3 +1009,84 @@ def test_copycat_last_resort_fails():
     battle = Battle(user, target, rng=random.Random(0))
     battle.last_used_move_id = move_id_of("とっておき")
     assert not battle.use_move(user, target, user.moves[0])["hit"]
+
+
+# ---- Issueに登録したバグ（60）の再現テスト ----
+
+# ほえる・くろいまなざし・みやぶるはまもるで防がれ、ゴーストタイプののろいはまもるを無視する
+@pytest.mark.parametrize("move_name, blocked", [("ほえる", True), ("くろいまなざし", True), ("みやぶる", True), ("のろい", False)])
+def test_moves_against_protect(move_name, blocked):
+    user = make("ゲンガー", [move_name])
+    target = make("カビゴン", ["つるぎのまい"])
+    battle = Battle(user, Trainer([target, make("ハガネール", ["つるぎのまい"])]), rng=random.Random(0))
+    target.current_status.is_protected = True
+    result = battle.use_move(user, target, user.moves[0])
+    assert result["blocked_by_protect"] is blocked
+    affected = (battle.pokemon2 is not target or target.current_status.trapped_by is not None
+                or target.current_status.is_cursed or target.current_status.is_identified)
+    assert affected is not blocked
+
+
+# ゴーストタイプののろいはみがわりで防がれ、自分のHPも減らない
+def test_ghost_curse_blocked_by_substitute():
+    user = make("ゲンガー", ["のろい"])
+    target = make("カビゴン", ["つるぎのまい"])
+    target.current_status.substitute_hp = 10
+    battle = Battle(user, target, rng=random.Random(0))
+    assert battle.use_move(user, target, user.moves[0])["blocked_by_substitute"]
+    assert not target.current_status.is_cursed
+    assert user.current_status.current_hp == user.status.hp
+
+
+# メロメロはみがわりを無視する
+def test_attract_ignores_substitute():
+    user = make("カビゴン", ["メロメロ"])
+    target = make("カビゴン", ["つるぎのまい"])
+    user.gender, target.gender = "female", "male"
+    target.current_status.substitute_hp = 10
+    battle = Battle(user, target, rng=random.Random(0))
+    battle.use_move(user, target, user.moves[0])
+    assert target.current_status.infatuated_by is user
+
+
+# ギガドレイン・ドレインパンチはみがわりに当たり、身代わりに与えた分の半分を回復する
+@pytest.mark.parametrize("move_name", ["ギガドレイン", "ドレインパンチ"])
+def test_drain_move_hits_substitute_and_heals(monkeypatch, move_name):
+    monkeypatch.setattr(battle_module, "check_hit", lambda hitrate, rng: True)
+    user = make("ジュカイン", [move_name])
+    user.current_status.current_hp = 1
+    target = make("カビゴン", ["つるぎのまい"])
+    target.current_status.substitute_hp = 20
+    battle = Battle(user, target, rng=random.Random(0))
+    result = battle.use_move(user, target, user.moves[0])
+    assert (result["hit_substitute"], result["damage"]) == (True, 20)
+    assert user.current_status.current_hp == 1 + 10
+    assert target.current_status.current_hp == target.status.hp
+
+
+# ゆめくいは、みがわりがいる相手には失敗する
+def test_dream_eater_fails_against_substitute():
+    user = make("ゲンガー", ["ゆめくい"])
+    target = make("カビゴン", ["つるぎのまい"])
+    target.current_status.status_condition = "sleep"
+    target.current_status.substitute_hp = 20
+    battle = Battle(user, target, rng=random.Random(0))
+    assert battle.use_move(user, target, user.moves[0])["blocked_by_substitute"]
+    assert target.current_status.substitute_hp == 20
+
+
+# どくびしは、バトンタッチでみがわりを引き継いだ個体には効かない。どくタイプなら、引き継いでいてもどくびしを消す
+@pytest.mark.parametrize("name, has_substitute, condition, layers_left", [
+    ("カビゴン", True, None, 2), ("カビゴン", False, "poison", 2), ("ゲンガー", True, None, 0),
+])
+def test_toxic_spikes_with_passed_substitute(name, has_substitute, condition, layers_left):
+    passer = make("カビゴン", ["バトンタッチ"])
+    receiver = make(name, ["つるぎのまい"])
+    trainer = Trainer([passer, receiver])
+    battle = Battle(trainer, make("カビゴン", ["つるぎのまい"]), rng=random.Random(0))
+    trainer.toxic_spikes = 2
+    passer.current_status.substitute_hp = 20 if has_substitute else 0
+    battle.use_move(passer, battle.pokemon2, passer.moves[0])
+    assert battle.pokemon1 is receiver
+    assert receiver.current_status.status_condition == condition
+    assert trainer.toxic_spikes == layers_left
