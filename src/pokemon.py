@@ -161,6 +161,14 @@ class CurrentStatus:
     rampage_move: Optional[BaseMove] = None
     rampage_turns_remaining: int = 0
 
+    # プレイヤーに見える状態異常。内部ではもうどくも"poison"（＋toxic_counter）で表すが、本編では
+    # 「もうどくをおった」とメッセージが出てどくと見分けられるので、"toxic"として区別する
+    @property
+    def visible_status_condition(self) -> Optional[str]:
+        if self.status_condition == "poison" and self.toxic_counter > 0:
+            return "toxic"
+        return self.status_condition
+
 
 class Pokemon:
     # levelはレベル、ivは個体値（バトルフロンティアのポケモンは全能力が同じ個体値なので1つの整数で受け取る）

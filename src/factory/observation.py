@@ -85,6 +85,7 @@ class OwnPokemonView:
     pokemon: FactoryPokemon
     current_hp: int
     max_hp: int
+    # "burn"/"freeze"/"paralysis"/"poison"/"toxic"（もうどく）/"sleep"。無ければNone
     status_condition: Optional[str]
     # 今の持ち物・特性・技（消費・トリック・トレース・ものまね等で変わる）
     item_id: Optional[int]
@@ -108,6 +109,7 @@ class OpponentPokemonView:
     types: Tuple[int, Optional[int]]
     # HPの割合（0〜1。本編のHPバー相当）
     hp_ratio: float
+    # "burn"/"freeze"/"paralysis"/"poison"/"toxic"（もうどく）/"sleep"。無ければNone
     status_condition: Optional[str]
     # 使ったのを見た技のID（使った順、重複なし）
     revealed_move_ids: Tuple[int, ...]

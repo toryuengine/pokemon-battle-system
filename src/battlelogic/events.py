@@ -17,7 +17,7 @@ from typing import Optional
 #                 選んだ後にちょうはつ・かなしばり等を受けて技を出せなかったときは、move_id（出せなかった技）・is_originalも入る
 #   "hp"          HPが変わった。party_index・before・after・max_hp
 #   "faint"       瀕死になった。party_index
-#   "status"      状態異常（status_condition）が変わった。party_index・before・after
+#   "status"      状態異常が変わった。party_index・before・after（status_conditionと同じ。もうどくだけは"toxic"）
 #   "item"        持ち物が変わった（消費・はたきおとす・トリック等）。party_index・before・after（持ち物のID。無ければNone）
 #   "ability"     特性が発動し、画面のメッセージで判明した（いかく・プレッシャー・ちくでん等。テクニシャンのように
 #                 メッセージが出ない特性は入らない）。party_index・ability_id・
