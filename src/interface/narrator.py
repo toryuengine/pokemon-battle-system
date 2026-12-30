@@ -6,7 +6,19 @@
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from factory.observation import OWNER_OPPONENT, VisibleEvent
-from interface.text import ability_name, is_status_move, item_name, move_name, pokemon_name, status_text
+from interface.text import (STAGE_LABELS, VOLATILE_NAMES, WEATHER_NAMES, ability_name, is_status_move, item_name,
+                            move_name, pokemon_name, status_text)
+
+# 行動できなかった理由（"cant_move"のreason）の表示
+CANT_MOVE_TEXTS = {
+    "sleep": "ぐうぐう ねむっている！", "freeze": "こおってしまって うごけない！", "paralysis": "からだが しびれて うごけない！",
+    "flinch": "ひるんで うごけない！", "confusion": "わけも わからず じぶんを こうげきした！",
+    "infatuation": "メロメロで うごけない！", "recharge": "はんどうで うごけない！", "truant": "なまけている！",
+}
+# 変わっても1行ずつ出さない一時的な状態。溜め・反動は技の結果と行動できなかった理由で分かり、
+# みちづれ・おんねんは次に行動するたびに解けるので、解けたことは出さない
+SILENT_VOLATILES = {"charging", "recharging"}
+SILENT_VOLATILE_ENDS = {"destiny_bond", "grudge"}
 
 
 class Narrator:
@@ -52,7 +64,7 @@ class Narrator:
             # ちょうはつ・かなしばり等で出せなかったときは、出せなかった技の名前も出る
             if "move_id" in data:
                 return f"{self._name(event)} は {move_name(data['move_id'])}が 出せない！"
-            return f"{self._name(event)} は 動けない！"
+            return f"{self._name(event)} は {CANT_MOVE_TEXTS.get(data.get('reason'), '動けない！')}"
         if kind == "hp":
             if "before_ratio" in data:
                 return f"  {self._name(event)}  HP {data['before_ratio']:.0%} → {data['after_ratio']:.0%}"
@@ -63,6 +75,19 @@ class Narrator:
             if data["after"]:
                 return f"{self._name(event)} は {status_text(data['after'])} になった！"
             return f"{self._name(event)} の {status_text(data['before'])} が なおった！"
+        if kind == "stat_stage":
+            change = data["after"] - data["before"]
+            degree = "ぐーんと " if abs(change) >= 2 else ""
+            return f"{self._name(event)} の {dict(STAGE_LABELS)[data['stat']]}が {degree}{'あがった' if change > 0 else 'さがった'}！"
+        if kind == "volatile":
+            name = data["name"]
+            if name in SILENT_VOLATILES or (not data["active"] and name in SILENT_VOLATILE_ENDS):
+                return None
+            return f"{self._name(event)}: {VOLATILE_NAMES.get(name, name)}{'' if data['active'] else ' が とけた'}"
+        if kind == "weather":
+            if data["after"] is None:
+                return f"{WEATHER_NAMES[data['before']]} が おわった"
+            return f"天候が {WEATHER_NAMES[data['after']]} に なった！"
         if kind == "item":
             if data["after"] is None:
                 return f"{self._name(event)} の {item_name(data['before'])} が なくなった"
@@ -86,14 +111,15 @@ class Narrator:
             return "  特性で 防がれた！"
         if data.get("blocked_by_substitute"):
             return "  みがわりに 防がれた！"
-        if not data.get("hit"):
-            # 変化技は hit が立たないこともあるので、外れた・失敗したとは言わない
-            return None if is_status_move(self._last_move_id) else "  しかし 当たらなかった／失敗した！"
+        if data.get("missed"):
+            return "  しかし 当たらなかった！"
+        if data.get("effectiveness", 1.0) == 0:
+            return "  効果が ないようだ…"
+        if data.get("failed") or (not data.get("hit") and not is_status_move(self._last_move_id)):
+            return "  しかし うまく 決まらなかった！"
         parts = []
         effectiveness = data.get("effectiveness", 1.0)
-        if effectiveness == 0:
-            parts.append("効果が ないようだ…")
-        elif effectiveness > 1:
+        if effectiveness > 1:
             parts.append("効果は ばつぐんだ！")
         elif effectiveness < 1:
             parts.append("効果は いまひとつのようだ")

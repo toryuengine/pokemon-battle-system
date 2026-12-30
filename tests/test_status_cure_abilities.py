@@ -153,7 +153,7 @@ def test_transform_into_insomnia_cures_sleep(monkeypatch):
     battle = Battle(transformer, target, rng=random.Random(0))
     afflict(transformer, "sleep")
     # ねむっていても行動できたことにして、へんしんの後の処理だけを確かめる
-    monkeypatch.setattr(battle, "can_act", lambda pokemon, move: True)
+    monkeypatch.setattr(battle, "check_action_blocker", lambda pokemon, move: None)
 
     battle.execute_move_action(transformer, transformer.moves[0])
 
@@ -175,7 +175,7 @@ def test_mold_breaker_poison_is_cured_after_move(monkeypatch):
         return result
 
     monkeypatch.setattr(battle, "try_apply_status", spy)
-    monkeypatch.setattr(battle, "can_act", lambda pokemon, move: True)
+    monkeypatch.setattr(battle, "check_action_blocker", lambda pokemon, move: None)
 
     battle.execute_move_action(attacker, attacker.moves[0])
 

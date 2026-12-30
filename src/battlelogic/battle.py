@@ -1,5 +1,5 @@
 import random
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 from ability.abilityfactory import create_ability
 from ability.base_ability import NO_ABILITY, BaseAbility
@@ -9,6 +9,7 @@ from battlelogic.events import BattleEvent
 from battlelogic.stat_stage import StatStages, accuracy_stage_multiplier, stage_multiplier
 from battlelogic.type_chart import (TYPE_ID_FLYING, TYPE_ID_GHOST, TYPE_ID_NORMAL, get_effectiveness, get_move_effectiveness,
                                     get_multiplier)
+from battlelogic.volatile import get_volatile_names
 from move.base_move import CATEGORY_PHYSICAL, CATEGORY_SPECIAL, CATEGORY_STATUS, DREAM_EATER_MOVE_ID, BaseMove
 from move.movefactory import create_move
 from move.recharge import Recharge
@@ -118,6 +119,11 @@ SUBSTITUTE_BYPASS_EFFECT_KINDS = {"force_switch", "taunt", "encore", "disable", 
 PRESSURE_EFFECT_KINDS = {"set_hazard", "set_weather", "clear_stats", "perish_song", "trick_room", "psych_up",
                          "type_change_resist"}
 
+# 何も変わらなくても失敗にならない変化技の効果（能力ランクが元から同じでも、くろいきり・じこあんじは成功する）
+ALWAYS_SUCCESSFUL_EFFECT_KINDS = {"clear_stats", "psych_up"}
+# 変化技が何かを変えたかどうかを見るとき（_get_effect_state）に、比べない値（成功・失敗に関わらず変わる・変わらない内部の記録）
+EFFECT_STATE_IGNORED_FIELDS = {"protect_stall_counter", "used_move_ids", "last_move_used_type"}
+
 # ねをはる・アクアリングの毎ターンの回復量と、やどりぎのタネで毎ターン奪うHP（いずれも最大HPに対する割合）
 INGRAIN_HEAL_RATIO = 1 / 16
 AQUA_RING_HEAL_RATIO = 1 / 16
@@ -182,6 +188,10 @@ class Battle:
         # 場で最後に使われた技のID（どちらが使ったかは問わない）。まねっこが出す技を決めるのに使う。
         # まねっこ・ねごとが呼び出した技ではなく、まねっこ・ねごと自身を記録する。まだ誰も技を使っていなければNone
         self.last_used_move_id = None
+
+        # 場の個体の能力ランク・一時的な状態と天候も、前回記録した時点との差分で変化を拾う（record_state_changes）
+        self._last_active_states = {1: self._get_active_state(1), 2: self._get_active_state(2)}
+        self._last_weather = self.weather
 
     # 双方が回復技しか選ばない等でHPが減らないケースがあるため、無限ループ防止に上限を設ける
     MAX_TURNS = 1000
@@ -376,9 +386,10 @@ class Battle:
         trainer = self.get_trainer(pokemon)
         side = self.get_side(trainer)
         party_index = trainer.active_index
-        # can_actが反動硬直・ひるみ・状態異常（ねむり/こおり/まひ/こんらん）による行動不能を
+        # check_action_blockerが反動硬直・ひるみ・状態異常（ねむり/こおり/まひ/こんらん）による行動不能を
         # まとめて判定する。行動不能ならその技は不発のまま次に進む
-        if self.can_act(pokemon, move):
+        blocker = self.check_action_blocker(pokemon, move)
+        if blocker is None:
             # こんらんの自傷等、行動できるかの判定で起きた変化を、技より前のイベントとして記録する
             self.record_state_changes()
             self.use_move(pokemon, self.get_opponent(pokemon), move)
@@ -388,7 +399,7 @@ class Battle:
             # 溜め技の溜め中に行動できなければ、技は中断され、隠れていた個体は姿を現す
             self.end_charge(pokemon)
             self.record_state_changes()
-            self.record_event("cant_move", side, {"party_index": party_index})
+            self.record_event("cant_move", side, {"party_index": party_index, "reason": blocker})
         pokemon.current_status.has_moved_this_turn = True
         # HPが減った・状態異常になった・能力が下がった等で、きのみ・しろいハーブが発動する
         self.activate_held_items_on_field()
@@ -546,6 +557,9 @@ class Battle:
         # パワートリックをバトンタッチで引き継いだ場合は、交代先の攻撃と防御の実数値を入れ替える
         if passed_power_trick:
             self.perform_power_trick(trainer.active)
+        # 能力ランク・一時的な状態の変化は、出てきた時点（バトンタッチで引き継いだ後）からの差分で記録する
+        side = self.get_side(trainer)
+        self._last_active_states[side] = self._get_active_state(side)
         self.apply_entry_hazards(trainer)
         if not self.is_fainted(trainer.active):
             if activate_ability:
@@ -720,6 +734,10 @@ class Battle:
     # (反動硬直・ひるみの解除、ねむり/こおりの残りターン処理、まひの判定、こんらんの自傷など)
     # moveはこのターン使おうとしている技（ねごとのように、ねむり状態でも使える技の判定に使う）
     def can_act(self, pokemon: Pokemon, move: BaseMove = None) -> bool:
+        return self.check_action_blocker(pokemon, move) is None
+
+    # can_actの本体。行動できない理由（"cant_move"イベントのreason）を返す。行動できるならNone
+    def check_action_blocker(self, pokemon: Pokemon, move: BaseMove = None) -> Optional[str]:
         status = pokemon.current_status
         ability = self.get_ability(pokemon)
 
@@ -730,19 +748,19 @@ class Battle:
         # なまけ: 行動した次のターンはなまけて行動できない（反動硬直のターンと重なった場合は硬直も解除される）
         if not ability.on_before_action(self, pokemon):
             status.must_recharge = False
-            return False
+            return "truant"
 
         # 反動硬直中（はかいこうせん等を使った直後）は必ず行動不能。このターン限りなので解除する
         if status.must_recharge:
             status.must_recharge = False
-            return False
+            return "recharge"
 
         # ひるみは1ターンだけの行動不能。判定と同時に解除する
         if status.is_flinched:
             status.is_flinched = False
             # ふくつのこころ: ひるむと素早さが上がる
             ability.on_flinched(self, pokemon)
-            return False
+            return "flinch"
 
         condition = status.status_condition
 
@@ -754,14 +772,14 @@ class Battle:
                 status.sleep_turns_remaining -= ability.sleep_turn_decrement
                 # ねごとはねむったまま使える
                 if move is None or not move.usable_while_asleep:
-                    return False
+                    return "sleep"
 
         # フレアドライブはこおり状態でも使え、自分のこおりが解ける
         if condition == "freeze":
             if (move is not None and move.thaws_user) or self.rng.random() < FREEZE_THAW_CHANCE:
                 status.status_condition = None
             else:
-                return False
+                return "freeze"
 
         # こんらんはstatus_conditionとは別枠なので、どく・まひ等と重複していても判定する
         # 残りターンが尽きていれば、このターンの行動前に解ける
@@ -769,18 +787,18 @@ class Battle:
             status.confusion_turns_remaining -= 1
             if status.confusion_turns_remaining > 0 and self.rng.random() < CONFUSION_SELF_HIT_CHANCE:
                 self.apply_damage(pokemon, calculate_confusion_damage(pokemon, self.get_stages(pokemon), self.rng))
-                return False
+                return "confusion"
 
         # メロメロ状態なら、1/2の確率で動けない
         if status.infatuated_by is not None and self.rng.random() < INFATUATION_IMMOBILIZE_CHANCE:
-            return False
+            return "infatuation"
 
         # マジックガードは第4世代だけの仕様で、まひで動けなくなることが無い（素早さは下がる）
         if (condition == "paralysis" and not ability.prevents_indirect_damage
                 and self.rng.random() < PARALYSIS_FULL_PARA_CHANCE):
-            return False
+            return "paralysis"
 
-        return True
+        return None
 
     # 両者が瀕死でなければ、どく・やけどの残りHPダメージをこのターンの終わりに適用する
     def apply_end_of_turn_status_damage(self, targets=None):
@@ -949,14 +967,18 @@ class Battle:
 
     # かなしばり・ちょうはつ・いちゃもんの制限を受けず、pokemonがmoveを選べるかどうか（PPの残りは見ない）
     def is_move_selectable(self, pokemon: Pokemon, move: BaseMove) -> bool:
+        return self.get_move_restriction(pokemon, move) is None
+
+    # pokemonがmoveを選べない・出せない理由（かなしばり・ちょうはつ・いちゃもん）を返す。制限が無ければNone
+    def get_move_restriction(self, pokemon: Pokemon, move: BaseMove) -> Optional[str]:
         status = pokemon.current_status
         if status.disabled_move is move:
-            return False
+            return "disabled"
         if status.taunt_turns_remaining > 0 and move.category == CATEGORY_STATUS:
-            return False
+            return "taunted"
         if status.is_tormented and move.id == status.last_move_used_id:
-            return False
-        return True
+            return "tormented"
+        return None
 
     # まず技の優先度を比較し、同じ優先度なら素早さを比較して先攻・後攻を決める（同速なら五分五分でランダム）
     # トリックルームの間は、同じ優先度の中で素早さの遅い方が先に行動する（せんせいのツメは今まで通り先に行動できる）
@@ -1087,7 +1109,7 @@ class Battle:
     def use_move(self, attacker: Pokemon, defender: Pokemon, move: BaseMove) -> dict:
         result = {"hit": False, "damage": 0, "effectiveness": 1.0, "hit_count": 0, "charging": False,
                   "blocked_by_protect": False, "blocked_by_ability": False, "blocked_by_substitute": False,
-                  "hit_substitute": False}
+                  "hit_substitute": False, "missed": False, "failed": False}
 
         # 1ターン目（溜め開始）かどうか。charging_moveが同じ技を指していれば、今回は2ターン目(攻撃)
         is_releasing_charge = attacker.current_status.charging_move is move
@@ -1104,7 +1126,7 @@ class Battle:
             # 使えなくなった技は失敗する（PPは減らない）
             # 本編では「ちょうはつされて〇〇が出せない」のように技の名前が出るので、出せなかった技も記録する
             if not self.is_move_selectable(attacker, move):
-                self.record_move_event("cant_move", attacker, move)
+                self.record_move_event("cant_move", attacker, move, reason=self.get_move_restriction(attacker, move))
                 return result
 
         # 実際に出す技が決まった所で記録する（アンコールされていれば、選んだ技ではなく固定された技になる）
@@ -1136,6 +1158,11 @@ class Battle:
         result = self._execute_move(attacker, defender, move, result, was_choice_locked=was_choice_locked)
         # まねっこが参照するのは「前に使われた技」なので、技の処理が終わってから記録する
         self.last_used_move_id = move.id
+        # 変化技が、防がれた・外れた・効果が無い以外の理由で何も起こさなかったら「失敗した」とする
+        if move.category == CATEGORY_STATUS and not result["hit"] and not (
+                result["charging"] or result["missed"] or result["blocked_by_protect"] or result["blocked_by_ability"]
+                or result["blocked_by_substitute"] or result["effectiveness"] == 0):
+            result["failed"] = True
         self.record_state_changes()
         self.record_event("move_result", side, dict(result))
         return result
@@ -1297,6 +1324,7 @@ class Battle:
         if (defender.current_status.is_invulnerable and targets_opponent
                 and not self.is_no_guard_active(attacker, defender)
                 and not self.hits_charging_target(move, defender)):
+            result["missed"] = True
             return result
 
         # 相手がまもる・みきりで守っていれば、命中率に関わらず技が防がれる（まもるを無視するのろいは除く）
@@ -1342,10 +1370,15 @@ class Battle:
             return result
 
         if not check_hit(self.get_effective_hitrate(move, attacker, defender), self.rng):
+            result["missed"] = True
             return result
 
         result["hit"] = True
         total_damage = 0
+        # 変化技は、当たっても何も変わらなければ失敗なので、効果の前後で比べるために今の状態を覚えておく
+        state_before = None
+        if self.record_events and move.category == CATEGORY_STATUS:
+            state_before = self._get_effect_state()
 
         # かわらわりはダメージを与える前に、相手の場の壁(リフレクター/ひかりのかべ)を破壊する
         if move.id == BRICK_BREAK_ID:
@@ -1451,6 +1484,9 @@ class Battle:
         # 命中していれば、技固有の追加効果を発動させる（無い技はBaseMoveのデフォルトで何もしない）
         move.apply_effect(self, attacker, defender, total_damage)
         self.substitute_absorbed_target = None
+        if (state_before is not None and state_before == self._get_effect_state()
+                and not any(effect[0] in ALWAYS_SUCCESSFUL_EFFECT_KINDS for effect in move.effects)):
+            result["failed"] = True
 
         return result
 
@@ -1574,10 +1610,11 @@ class Battle:
             self.events.append(BattleEvent(self.turn, kind, side, data if data is not None else {}))
 
     # pokemonが出した技・呼び出した技・出せなかった技（kindで区別する）を、元の技構成の技かどうかを付けて記録する
-    def record_move_event(self, kind: str, pokemon: Pokemon, move: BaseMove):
+    # extraは、dataに足す値（出せなかった理由）
+    def record_move_event(self, kind: str, pokemon: Pokemon, move: BaseMove, **extra):
         side, party_index = self.locate(pokemon)
         self.record_event(kind, side, {"party_index": party_index, "move_id": move.id,
-                                       "is_original": self.is_original_move(pokemon, move)})
+                                       "is_original": self.is_original_move(pokemon, move), **extra})
 
     # trainerの場に今出ている個体が出てきたことを記録する
     def record_switch_in(self, trainer: Trainer, reason: str):
@@ -1641,6 +1678,49 @@ class Battle:
             if item_id != last_item_id:
                 self.record_event("item", side, {"party_index": index, "before": last_item_id, "after": item_id})
         self._last_snapshot = snapshot
+
+        # 場に出ている個体の、能力ランク・一時的な状態
+        for side in (1, 2):
+            last_stages, last_volatile = self._last_active_states[side]
+            stages, volatile = active_state = self._get_active_state(side)
+            if active_state == (last_stages, last_volatile):
+                continue
+            index = (self.trainer1 if side == 1 else self.trainer2).active_index
+            for stat, before in last_stages.items():
+                if stages[stat] != before:
+                    self.record_event("stat_stage", side, {"party_index": index, "stat": stat, "before": before,
+                                                           "after": stages[stat]})
+            for name in last_volatile:
+                if name not in volatile:
+                    self.record_event("volatile", side, {"party_index": index, "name": name, "active": False})
+            for name in volatile:
+                if name not in last_volatile:
+                    self.record_event("volatile", side, {"party_index": index, "name": name, "active": True})
+            self._last_active_states[side] = active_state
+
+        if self.weather != self._last_weather:
+            self.record_event("weather", None, {"before": self._last_weather, "after": self.weather})
+            self._last_weather = self.weather
+
+    # sideの場に出ている個体の、(能力ランク, 見える一時的な状態の名前)
+    def _get_active_state(self, side: int) -> tuple:
+        trainer, stages = (self.trainer1, self.stages1) if side == 1 else (self.trainer2, self.stages2)
+        return dict(vars(stages)), get_volatile_names(trainer.active.current_status)
+
+    # 変化技が何かを変えたかどうかを比べるための、対戦の状態の写し
+    def _get_effect_state(self) -> list:
+        state = [self.weather, self.weather_turns_remaining, self.trick_room_turns_remaining,
+                 dict(vars(self.stages1)), dict(vars(self.stages2))]
+        for trainer in (self.trainer1, self.trainer2):
+            state.append({name: value for name, value in vars(trainer).items() if name != "party"})
+            for pokemon in trainer.party:
+                state.append((pokemon.current_status.current_hp, pokemon.current_status.status_condition))
+            active = trainer.active
+            state.append({name: value for name, value in vars(active.current_status).items()
+                          if name not in EFFECT_STATE_IGNORED_FIELDS})
+            state.append((active.type1, active.type2, active.item, active.ability, active.status.atk,
+                          active.status.defense, [(move, move.current_pp) for move in active.moves]))
+        return state
 
     def get_party(self, side: int):
         return (self.trainer1 if side == 1 else self.trainer2).party

@@ -35,7 +35,9 @@ VOLATILE_NAMES = {
     "ingrained": "ねをはる", "aqua_ring": "アクアリング", "taunted": "ちょうはつ", "encored": "アンコール",
     "disabled": "かなしばり", "tormented": "いちゃもん", "perish_song": "ほろびのうた", "drowsy": "あくび",
     "infatuated": "メロメロ", "trapped": "にげられない", "bound": "しめつけ", "charging": "ため",
-    "recharging": "はんどう",
+    "recharging": "はんどう", "identified": "みやぶる", "magnet_rise": "でんじふゆう", "nightmare": "あくむ",
+    "charged": "じゅうでん", "stockpiled": "たくわえる", "ability_suppressed": "いえき", "power_trick": "パワートリック",
+    "destiny_bond": "みちづれ", "grudge": "おんねん",
 }
 
 GENDER_MARKS = {"male": "♂", "female": "♀"}

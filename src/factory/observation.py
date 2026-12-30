@@ -147,7 +147,11 @@ class SideConditions:
 #   "switch_in"   pokemon_id・reason（セットの番号 indivisual_id は入れない）
 #   "move"        move_id（実際に出した技）・is_original（元のセットの技か）
 #   "called_move" move_id（ねごと・まねっこで呼び出した技）・is_original
-#   "cant_move"   ちょうはつ等で技を出せなかったときだけ、move_id（出せなかった技）・is_original が入る
+#   "cant_move"   reason（行動できなかった理由）。ちょうはつ等で技を出せなかったときだけ、move_id（出せなかった技）・
+#                 is_original も入る
+#   "stat_stage"  stat・before・after（能力ランクの変化）
+#   "volatile"    name・active（こんらん・みがわり等の、一時的な状態が付いた・解けた）
+#   "weather"     before・after（天候の変化。ownerはNone）
 #   "move_result" damage を入れない（相手に与えたダメージの実数は見えない。HPの変化は"hp"で分かる）
 #   "hp"          自分の側は before・after・max_hp、相手の側は before_ratio・after_ratio（0〜1。1/48刻み）だけ
 #   "ability"     ability_id・is_original（特性が発動して判明した）
@@ -181,7 +185,7 @@ class TurnObservation:
     opponent_seen: Tuple[OpponentPokemonView, ...]
     opponent_active_index: int
     opponent_stages: Dict[str, int]
-    # 場に出ている個体の、見て分かる一時的な状態（"confused"・"substitute"・"seeded"等。下のVOLATILE_FLAGS）
+    # 場に出ている個体の、見て分かる一時的な状態（"confused"・"substitute"・"seeded"等。battlelogic/volatile.pyのVOLATILE_FLAGS）
     own_volatile: Tuple[str, ...]
     opponent_volatile: Tuple[str, ...]
     own_side: SideConditions

@@ -13,8 +13,11 @@ from typing import Optional
 #   "called_move" ねごと・まねっこで技を呼び出した（"move"と"move_result"の間に入る）。party_index・move_id（呼び出した技）・
 #                 is_original（ねごとで呼び出した自分の技ならTrue、まねっこで出した技ならFalse）
 #   "move_result" 技を出した結果。use_moveが返す結果（hit・damage・effectiveness・hit_count等）をそのまま入れる
-#   "cant_move"   ねむり・まひ・ひるみ等で行動できなかった。party_index
+#                 missed（外れた）・failed（変化技が何も起こさず失敗した。相手に防がれた場合は blocked_by_… で分かる）を含む
+#   "cant_move"   ねむり・まひ・ひるみ等で行動できなかった。party_index・
+#                 reason（"sleep"/"freeze"/"paralysis"/"flinch"/"confusion"/"infatuation"/"recharge"/"truant"）
 #                 選んだ後にちょうはつ・かなしばり等を受けて技を出せなかったときは、move_id（出せなかった技）・is_originalも入る
+#                 (reasonは"taunted"/"disabled"/"tormented")
 #   "hp"          HPが変わった。party_index・before・after・max_hp
 #   "faint"       瀕死になった。party_index
 #   "status"      状態異常が変わった。party_index・before・after（status_conditionと同じ。もうどくだけは"toxic"）
@@ -24,6 +27,10 @@ from typing import Optional
 #                 is_original（元の特性か。トレース・へんしんでコピーした特性ならFalse）
 #   "item_activate" 持ち物が消費されずに発動し、画面のメッセージで判明した（たべのこし・いのちのたま・きあいのハチマキ等）。
 #                 party_index・item_id（消費した・奪われた持ち物は"item"で分かるので、こちらには入れない）
+#   "stat_stage"  場の個体の能力ランクが変わった。party_index・stat・before・after（交代でリセットされたときは出さない）
+#   "volatile"    場の個体の一時的な状態（こんらん・みがわり等。volatile.pyのVOLATILE_FLAGS）が付いた・解けた。
+#                 party_index・name・active（交代で無くなった・バトンタッチで引き継いだときは出さない）
+#   "weather"     天候が変わった。before・after（"sun"/"rain"/"sandstorm"/"hail"。無ければNone）
 #   "battle_end"  対戦が終わった。winner_side（1/2。引き分け・ターン上限ならNone）・is_draw
 
 

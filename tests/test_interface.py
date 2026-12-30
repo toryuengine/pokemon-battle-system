@@ -4,6 +4,7 @@ import random
 import pytest
 
 from agents.random_agent import RandomAgent
+from battlelogic.volatile import VOLATILE_FLAGS
 from factory.battle_runner import run_factory_battle, to_visible_event
 from factory.challenge import FactoryChallenge
 from factory.generation import make_factory_pokemon
@@ -12,7 +13,7 @@ from interface import cli
 from interface.human_agent import HumanAgent, QuitGame
 from interface.narrator import Narrator
 from interface.spectator import SpectatorAgent
-from interface.text import move_name, pokemon_name, side_text
+from interface.text import VOLATILE_NAMES, move_name, pokemon_name, side_text
 from readpokemondata import load_pokemon_data
 
 CONTEXT = FactoryContext(round_number=1, battle_in_round=1, win_streak=0, battle_number=1, rent_trade_count=1,
@@ -275,3 +276,30 @@ def test_side_text_shows_screens():
     side = SideConditions(reflect_elapsed_turns=0, light_screen_elapsed_turns=None, safeguard_turns=3,
                           stealth_rock=False, spikes=0, toxic_spikes=0)
     assert side_text(side) == "リフレクター（0ターン経過） しんぴのまもり（残り3ターン）"
+
+
+# 能力変化・一時的な状態・天候・行動できなかった理由・変化技の失敗が、画面に出る
+@pytest.mark.parametrize("kind, data, expected", [
+    ("stat_stage", {"stat": "atk", "before": 0, "after": 2}, "{name} の 攻撃が ぐーんと あがった！"),
+    ("stat_stage", {"stat": "spd", "before": 0, "after": -1}, "{name} の 素早さが さがった！"),
+    ("volatile", {"name": "confused", "active": True}, "{name}: こんらん"),
+    ("volatile", {"name": "confused", "active": False}, "{name}: こんらん が とけた"),
+    ("volatile", {"name": "charging", "active": True}, None),
+    ("weather", {"before": None, "after": "rain"}, "天候が あめ に なった！"),
+    ("weather", {"before": "rain", "after": None}, "あめ が おわった"),
+    ("cant_move", {"reason": "flinch"}, "{name} は ひるんで うごけない！"),
+    ("move_result", {"hit": True, "failed": True}, "  しかし うまく 決まらなかった！"),
+    ("move_result", {"hit": False, "missed": True}, "  しかし 当たらなかった！"),
+])
+def test_narrator_shows_added_events(kind, data, expected):
+    narrator = Narrator()
+    narrator.narrate([VisibleEvent(1, "switch_in", OWNER_OWN, 0, {"pokemon_id": 0, "reason": "lead"})])
+    owner = None if kind == "weather" else OWNER_OWN
+    lines = narrator.narrate([VisibleEvent(1, kind, owner, 0, data)])
+    assert lines == ([] if expected is None else [expected.format(name=pokemon_name(0))])
+
+
+# 見える一時的な状態には、すべて画面用の名前がある
+def test_all_volatiles_have_names():
+    for name, _ in VOLATILE_FLAGS:
+        assert name in VOLATILE_NAMES
