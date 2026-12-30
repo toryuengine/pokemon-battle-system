@@ -127,12 +127,13 @@ def stages_text(stages: dict) -> str:
 
 def side_text(side: SideConditions) -> str:
     parts = []
-    if side.reflect_turns:
-        parts.append(f"リフレクター{side.reflect_turns}")
-    if side.light_screen_turns:
-        parts.append(f"ひかりのかべ{side.light_screen_turns}")
+    # 壁は、張られてからの経過ターン数で出す（持続ターンはひかりのねんどで変わり、見ただけでは分からない）
+    if side.reflect_elapsed_turns is not None:
+        parts.append(f"リフレクター（{side.reflect_elapsed_turns}ターン経過）")
+    if side.light_screen_elapsed_turns is not None:
+        parts.append(f"ひかりのかべ（{side.light_screen_elapsed_turns}ターン経過）")
     if side.safeguard_turns:
-        parts.append(f"しんぴのまもり{side.safeguard_turns}")
+        parts.append(f"しんぴのまもり（残り{side.safeguard_turns}ターン）")
     if side.stealth_rock:
         parts.append("ステルスロック")
     if side.spikes:
@@ -168,7 +169,7 @@ def battle_state(observation: TurnObservation) -> List[str]:
     if observation.weather:
         field_parts.append(WEATHER_NAMES.get(observation.weather, observation.weather))
     if observation.trick_room_turns:
-        field_parts.append(f"トリックルーム{observation.trick_room_turns}")
+        field_parts.append(f"トリックルーム（残り{observation.trick_room_turns}ターン）")
     if field_parts:
         lines.append("場: " + " ".join(field_parts))
 

@@ -50,6 +50,9 @@ class Trainer:
         # 自分の場に張られている壁の残りターン数。0なら無効
         self.reflect_turns_remaining = 0
         self.light_screen_turns_remaining = 0
+        # 今張られている壁の、張ったときのターン数（5。ひかりのねんどなら8）。張られてからの経過ターン数を出すために使う
+        self.reflect_duration = 0
+        self.light_screen_duration = 0
         # 自分の場に張られているしんぴのまもりの残りターン数。0なら無効
         self.safeguard_turns_remaining = 0
 

@@ -670,8 +670,10 @@ class Battle:
 
         if screen_type == "reflect" and trainer.reflect_turns_remaining <= 0:
             trainer.reflect_turns_remaining = duration
+            trainer.reflect_duration = duration
         elif screen_type == "light_screen" and trainer.light_screen_turns_remaining <= 0:
             trainer.light_screen_turns_remaining = duration
+            trainer.light_screen_duration = duration
 
     # 両トレーナーの壁・しんぴのまもりの残りターンを1減らす
     def tick_screens(self):

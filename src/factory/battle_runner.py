@@ -15,7 +15,7 @@ from battlelogic.battle import Battle
 from factory.generation import FactoryPokemon
 from factory.hint import Hint
 from battlelogic.events import BattleEvent
-from factory.observation import (ACTION_SWITCH, OWNER_OPPONENT, OWNER_OWN, BattleEndObservation, FactoryContext,
+from factory.observation import (ACTION_SWITCH, HP_BAR_STEPS, OWNER_OPPONENT, OWNER_OWN, BattleEndObservation, FactoryContext,
                                  MoveView, OpponentPokemonView, OwnPokemonView, SideConditions, TurnAction,
                                  TurnObservation, VisibleEvent)
 from pokemon import Pokemon
@@ -98,6 +98,14 @@ class OpponentKnowledge:
         self._next_event_index = len(events)
 
 
+# 相手のHPの、見える割合。本編のHPバーと同じく1/48刻みに切り捨て、瀕死でなければ最低1ドットは残す
+# (丸めない割合を渡すと、ダメージを重ねるうちに最大HPを逆算でき、努力値＝セットが分かってしまう)
+def visible_hp_ratio(current_hp: int, max_hp: int) -> float:
+    if current_hp <= 0:
+        return 0.0
+    return max(1, current_hp * HP_BAR_STEPS // max_hp) / HP_BAR_STEPS
+
+
 # BattleEvent を、side の側のプレイヤーから見える VisibleEvent にする（観測の new_events）
 def to_visible_event(event: BattleEvent, side: int) -> VisibleEvent:
     owner = None if event.side is None else (OWNER_OWN if event.side == side else OWNER_OPPONENT)
@@ -109,7 +117,8 @@ def to_visible_event(event: BattleEvent, side: int) -> VisibleEvent:
         data.pop("damage", None)
     elif event.kind == "hp" and owner == OWNER_OPPONENT:
         max_hp = data["max_hp"]
-        data = {"before_ratio": data["before"] / max_hp, "after_ratio": data["after"] / max_hp}
+        data = {"before_ratio": visible_hp_ratio(data["before"], max_hp),
+                "after_ratio": visible_hp_ratio(data["after"], max_hp)}
     elif event.kind == "battle_end":
         winner_side = data.pop("winner_side")
         data["won"] = winner_side == side
@@ -125,8 +134,14 @@ def _volatile_of(pokemon: Pokemon) -> tuple:
     return tuple(name for name, check in VOLATILE_FLAGS if check(pokemon.current_status))
 
 
+# 壁が張られてからの経過ターン数（無ければNone）
+def _elapsed_turns(duration: int, turns_remaining: int) -> Optional[int]:
+    return duration - turns_remaining if turns_remaining > 0 else None
+
+
 def _side_conditions(trainer: Trainer) -> SideConditions:
-    return SideConditions(trainer.reflect_turns_remaining, trainer.light_screen_turns_remaining,
+    return SideConditions(_elapsed_turns(trainer.reflect_duration, trainer.reflect_turns_remaining),
+                          _elapsed_turns(trainer.light_screen_duration, trainer.light_screen_turns_remaining),
                           trainer.safeguard_turns_remaining, trainer.stealth_rock, trainer.spikes, trainer.toxic_spikes)
 
 
@@ -193,7 +208,7 @@ class AgentSide:
                 party_index=party_index,
                 pokemon_id=pokemon.pokemon_id,
                 types=(pokemon.type1, pokemon.type2),
-                hp_ratio=pokemon.current_status.current_hp / pokemon.status.hp,
+                hp_ratio=visible_hp_ratio(pokemon.current_status.current_hp, pokemon.status.hp),
                 status_condition=pokemon.current_status.visible_status_condition,
                 revealed_move_ids=tuple(record.revealed_move_ids),
                 revealed_item_id=record.revealed_item_id,

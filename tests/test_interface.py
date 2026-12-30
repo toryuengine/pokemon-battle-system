@@ -7,12 +7,12 @@ from agents.random_agent import RandomAgent
 from factory.battle_runner import run_factory_battle, to_visible_event
 from factory.challenge import FactoryChallenge
 from factory.generation import make_factory_pokemon
-from factory.observation import OWNER_OPPONENT, OWNER_OWN, FactoryContext, VisibleEvent
+from factory.observation import OWNER_OPPONENT, OWNER_OWN, FactoryContext, SideConditions, VisibleEvent
 from interface import cli
 from interface.human_agent import HumanAgent, QuitGame
 from interface.narrator import Narrator
 from interface.spectator import SpectatorAgent
-from interface.text import move_name, pokemon_name
+from interface.text import move_name, pokemon_name, side_text
 from readpokemondata import load_pokemon_data
 
 CONTEXT = FactoryContext(round_number=1, battle_in_round=1, win_streak=0, battle_number=1, rent_trade_count=1,
@@ -72,6 +72,7 @@ def test_visible_events_hide_opponent_details(seed):
         assert "damage" not in event.data
         if event.kind == "hp" and event.owner == OWNER_OPPONENT:
             assert set(event.data) == {"before_ratio", "after_ratio"}
+            assert all((ratio * 48).is_integer() for ratio in event.data.values())
         if event.kind == "hp" and event.owner == OWNER_OWN:
             assert {"before", "after", "max_hp"} <= set(event.data)
 
@@ -267,3 +268,10 @@ def test_narrator_shows_called_and_blocked_moves():
     ])
     assert lines == [f"相手の {name} の {move_name(0)}！", f"相手の {name} は {move_name(0)}が 出せない！",
                      f"相手の {name} は 動けない！"]
+
+
+# 壁は張られてからの経過ターン数、しんぴのまもりは残りターン数で表示する（張ったばかりの壁も出る）
+def test_side_text_shows_screens():
+    side = SideConditions(reflect_elapsed_turns=0, light_screen_elapsed_turns=None, safeguard_turns=3,
+                          stealth_rock=False, spikes=0, toxic_spikes=0)
+    assert side_text(side) == "リフレクター（0ターン経過） しんぴのまもり（残り3ターン）"

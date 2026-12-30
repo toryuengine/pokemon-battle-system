@@ -5,7 +5,7 @@ import pytest
 
 from agents.random_agent import RandomAgent
 from battlelogic.battle import Battle
-from factory.battle_runner import AgentSide, run_factory_battle
+from factory.battle_runner import AgentSide, run_factory_battle, visible_hp_ratio
 from factory.generation import make_factory_pokemon
 from factory.hint import make_hint
 from factory.observation import ACTION_MOVE, ACTION_SWITCH, FactoryContext, TurnAction
@@ -50,6 +50,7 @@ class CheckingAgent(RandomAgent):
             assert view.revealed_item_id in (None, truth.item_id)
             assert view.revealed_ability_id in (None, truth.ability_id)
             assert 0 <= view.hp_ratio <= 1
+            assert (view.hp_ratio * 48).is_integer()
         # 最初の行動を決める時点では、相手は先発しか見えず、まだ技も見ていない
         if len(self.observations) == 1:
             assert observation.turn == 1
@@ -281,3 +282,32 @@ def test_badly_poisoned_is_distinguished_in_observation(badly, expected):
     assert observation.opponent_active.status_condition == expected
     status_events = [event.data for event in observation.new_events if event.kind == "status"]
     assert status_events == [{"before": None, "after": expected}] * 2
+
+
+# 相手のHPは、HPバーと同じ48段階に切り捨てて見せる。瀕死でなければ最低1段階は残り、満タンのときだけ1になる
+@pytest.mark.parametrize("current_hp, max_hp, steps", [
+    (300, 300, 48), (299, 300, 47), (150, 300, 24), (1, 300, 1), (0, 300, 0), (1, 1, 48),
+])
+def test_visible_hp_ratio(current_hp, max_hp, steps):
+    assert visible_hp_ratio(current_hp, max_hp) == steps / 48
+
+
+# 壁は張られてからの経過ターン数だけが見え、ひかりのねんどを持っているかどうかは観測から分からない
+def test_light_clay_is_not_visible_from_screens():
+    def observe_side(item_name, passed_turns):
+        side, trainer, battle = make_battle(RecordingAgent())
+        battle.record_switch_in(battle.trainer2, "lead")
+        battle.pokemon2.item = create_item(item_id_of(item_name))
+        battle.set_screen(battle.trainer2, "reflect", battle.pokemon2)
+        battle.set_screen(battle.trainer2, "light_screen", battle.pokemon2)
+        for _ in range(passed_turns):
+            battle.tick_screens()
+        return side.observe(battle, []).opponent_side
+
+    for passed_turns in range(5):
+        with_clay = observe_side("ひかりのねんど", passed_turns)
+        assert with_clay == observe_side("たべのこし", passed_turns)
+        assert with_clay.reflect_elapsed_turns == with_clay.light_screen_elapsed_turns == passed_turns
+    # 5ターン経っても残っていれば、そこで初めてひかりのねんどと分かる
+    assert observe_side("ひかりのねんど", 5).reflect_elapsed_turns == 5
+    assert observe_side("たべのこし", 5).reflect_elapsed_turns is None

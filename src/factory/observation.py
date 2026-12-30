@@ -18,6 +18,9 @@ from factory.hint import Hint
 ACTION_MOVE = "move"
 ACTION_SWITCH = "switch"
 
+# 本編のHPバーの長さ（ドット数）。相手のHPはこの刻みでしか分からない
+HP_BAR_STEPS = 48
+
 
 # ターンの行動。kindが"move"ならindexは技の位置（0〜3。わるあがきしかできないときはNone）、
 # "switch"ならindexは交代先の手持ちの位置
@@ -107,7 +110,7 @@ class OpponentPokemonView:
     pokemon_id: int
     # 見た目で分かるタイプ（data/type.jsonのID）
     types: Tuple[int, Optional[int]]
-    # HPの割合（0〜1。本編のHPバー相当）
+    # HPの割合（0〜1）。本編で見えるHPバーの長さに合わせて、1/48刻みに切り捨てる（HP_BAR_STEPS）。瀕死でなければ1/48以上
     hp_ratio: float
     # "burn"/"freeze"/"paralysis"/"poison"/"toxic"（もうどく）/"sleep"。無ければNone
     status_condition: Optional[str]
@@ -128,8 +131,11 @@ class OpponentPokemonView:
 # 場の片側の状態（壁・設置技等。どちらの側も見えている）
 @dataclass(frozen=True)
 class SideConditions:
-    reflect_turns: int
-    light_screen_turns: int
+    # リフレクター・ひかりのかべは、張られてからの経過ターン数（張ったターンは0。無ければNone）。
+    # 残りターンを渡すと、ひかりのねんど（8ターン続く）を持っていることが張った時点で分かってしまう
+    reflect_elapsed_turns: Optional[int]
+    light_screen_elapsed_turns: Optional[int]
+    # しんぴのまもりの残りターン数（無ければ0）。必ず5ターンなので、見えている情報だけで分かる
     safeguard_turns: int
     stealth_rock: bool
     spikes: int
@@ -143,7 +149,7 @@ class SideConditions:
 #   "called_move" move_id（ねごと・まねっこで呼び出した技）・is_original
 #   "cant_move"   ちょうはつ等で技を出せなかったときだけ、move_id（出せなかった技）・is_original が入る
 #   "move_result" damage を入れない（相手に与えたダメージの実数は見えない。HPの変化は"hp"で分かる）
-#   "hp"          自分の側は before・after・max_hp、相手の側は before_ratio・after_ratio（0〜1）だけ
+#   "hp"          自分の側は before・after・max_hp、相手の側は before_ratio・after_ratio（0〜1。1/48刻み）だけ
 #   "ability"     ability_id・is_original（特性が発動して判明した）
 #   "item_activate" item_id（持ち物が消費されずに発動して判明した）
 #   "battle_end"  won（自分の勝ち）・is_draw
