@@ -1371,6 +1371,9 @@ class Battle:
                 if hits_substitute:
                     # 身代わりのHPを超えた分のダメージは本体に届かない（反動・かいがらのすずは身代わりに与えた分で計算する）
                     total_damage += self.apply_substitute_damage(defender, damage)
+                    # いかりのつぼは、第4世代仕様で身代わりが急所を受けたときも発動する
+                    if is_critical and damage > 0:
+                        self.get_ability(defender).on_critical_hit_received(self, defender)
                     result["hit_count"] += 1
                     result["hit_substitute"] = True
                     continue
