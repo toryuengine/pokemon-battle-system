@@ -109,8 +109,10 @@ ENCORE_ID = 164
 # みがわりで払うHPの、最大HPに対する割合
 SUBSTITUTE_HP_RATIO = 1 / 4
 # 相手に向けた効果のうち、みがわりを無視して届くもの（第4世代仕様: ほえる・ちょうはつ・アンコール・かなしばり・
-# いちゃもん・うらみ・ゴーストタイプののろい）
-SUBSTITUTE_BYPASS_EFFECT_KINDS = {"force_switch", "taunt", "encore", "disable", "torment", "spite", "curse"}
+# いちゃもん・うらみ・メロメロ・みやぶる）
+SUBSTITUTE_BYPASS_EFFECT_KINDS = {"force_switch", "taunt", "encore", "disable", "torment", "spite", "attract", "identify"}
+# ダメージ技のうち、みがわりがいる相手には失敗するもの（ゆめくい。ギガドレイン等のほかの吸収技は身代わりに当たり、回復もする）
+DREAM_EATER_ID = 112
 
 # ねをはる・アクアリングの毎ターンの回復量と、やどりぎのタネで毎ターン奪うHP（いずれも最大HPに対する割合）
 INGRAIN_HEAL_RATIO = 1 / 16
@@ -575,9 +577,9 @@ class Battle:
                 # どくタイプが出ると、どくびしはその場から消滅する
                 trainer.toxic_spikes = 0
             elif (pokemon.current_status.status_condition is None and self.can_receive_status(pokemon, "poison")
-                  and not self.is_safeguarded(pokemon) and not self.get_ability(pokemon).prevents_indirect_damage):
+                  and not self.has_substitute(pokemon) and not self.is_safeguarded(pokemon) and not self.get_ability(pokemon).prevents_indirect_damage):
                 # 1層ならどく、2層ならもうどくになる
-                # しんぴのまもりの場、マジックガード（第4世代だけの仕様）ならどくにならない
+                # しんぴのまもりの場、マジックガード・バトンタッチで引き継いだみがわり（第4世代だけの仕様）ならどくにならない
                 self.inflict_poison(pokemon, badly=trainer.toxic_spikes >= 2)
 
     # pokemonが地面にいるかどうか（まきびし・どくびしを受けるか）。くろいてっきゅうを持っている、
@@ -1252,7 +1254,7 @@ class Battle:
                 and not self.hits_charging_target(move, defender)):
             return result
 
-        # 相手がまもる・みきりで守っていれば、命中率に関わらず技が防がれる（ほえる等、まもるを無視する技は除く）
+        # 相手がまもる・みきりで守っていれば、命中率に関わらず技が防がれる（まもるを無視するのろいは除く）
         if defender.current_status.is_protected and targets_opponent and not move.bypasses_protect:
             result["blocked_by_protect"] = True
             return result
@@ -1282,7 +1284,7 @@ class Battle:
             return result
 
         # みがわりがいる相手には、相手に向けた変化技（ほえる・ちょうはつ等を除く）が効かず、
-        # 吸収技（ギガドレイン・ゆめくい等）も失敗する（第4世代仕様）
+        # ゆめくいも失敗する（第4世代仕様）
         if targets_opponent and self.has_substitute(defender) and self.is_move_blocked_by_substitute(move, attacker):
             result["blocked_by_substitute"] = True
             return result
@@ -1628,7 +1630,7 @@ class Battle:
         target.current_status.is_identified = True
 
     # moveがまもる・みきりで防がれる対象（＝相手に向けた技）かどうかを判定する
-    # (ほえるのように、相手に向けた技でもまもるを無視する技はmove.bypasses_protectで別に判定する)
+    # (ゴーストタイプののろいのように、相手に向けた技でもまもるを無視する技はmove.bypasses_protectで別に判定する)
     # ダメージを与える技は常に防がれる。変化技は「相手(target)」に向けた効果を持つものだけ防がれ、
     # 自分自身への効果（つるぎのまい等）や天候・設置技・壁など場に対する効果は本編仕様通り防がれない
     # のろいはゴーストタイプが使った場合だけ相手に向けた技になるため、使用者(attacker)も見て判定する
@@ -1644,18 +1646,18 @@ class Battle:
             return True
         # いたみわけ・いえき等は相手のHP・特性・技・持ち物を直接書き換えるので、相手に向けた効果として防がれる
         if kind in ("pain_split", "suppress_ability", "force_switch", "taunt", "encore", "disable", "torment",
-                    "nightmare", "mean_look", "trick", "spite", "leech_seed", "yawn", "attract", "mimic"):
+                    "nightmare", "mean_look", "trick", "spite", "leech_seed", "yawn", "attract", "mimic", "identify"):
             return True
         if kind == "curse" and attacker is not None and self.is_ghost_type(attacker):
             return True
         return False
 
     # 相手に向けたmoveが、みがわりで防がれるかどうか（相手にみがわりがいるかどうかは呼び出し側で判定する）
-    # ダメージ技は身代わりが受ける（防がれるのではない）ので対象外だが、吸収技は第4世代仕様で失敗する
+    # ダメージ技は身代わりが受ける（防がれるのではない）ので対象外だが、ゆめくいは第4世代仕様で失敗する
     # 変化技は、相手に向けた効果がほえる・ちょうはつ等のみがわりを無視する効果だけなら防がれない
     def is_move_blocked_by_substitute(self, move: BaseMove, attacker: Pokemon = None) -> bool:
         if move.category != CATEGORY_STATUS:
-            return any(effect[0] == "drain" for effect in move.effects)
+            return move.id == DREAM_EATER_ID
         return any(self.is_opponent_directed_effect(effect, attacker) and effect[0] not in SUBSTITUTE_BYPASS_EFFECT_KINDS
                    for effect in move.effects)
 
@@ -2195,7 +2197,7 @@ class Battle:
         status.bound_by = attacker
 
     # くろいまなざし: 相手を逃げられなくする（使ったポケモンが場を退くまで。バトンタッチで退いた場合は交代先に引き継ぐ）。
-    # 既に逃げられない状態なら失敗する。まもるは無視するが、みがわりには防がれる
+    # 既に逃げられない状態なら失敗する。まもる・みがわりで防がれる
     # 逃げられない間は手動で交代できない（とんぼがえり・バトンタッチ・ほえるによる交代は、第4世代仕様でも防げない）
     def perform_mean_look(self, attacker: Pokemon, target: Pokemon):
         if target.current_status.trapped_by is not None:
@@ -2496,7 +2498,7 @@ class Battle:
 
     # メロメロ: 性別が違う相手をメロメロ状態にし、行動するたびに1/2の確率で動けなくする
     # どちらかが性別不明、同じ性別、相手が既にメロメロ状態、またはどんかん（かたやぶりなら無視）なら失敗する
-    # (みがわり・まもるで防がれる)
+    # (まもるで防がれるが、みがわりは無視する)
     def perform_attract(self, attacker: Pokemon, target: Pokemon):
         if attacker.gender is None or target.gender is None or attacker.gender == target.gender:
             return
