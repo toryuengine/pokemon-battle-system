@@ -38,6 +38,8 @@ class BaseItem:
     is_berry = False
     # 持ち主がぶきようでも効果が無くならない持ち物（くろいてっきゅう）はサブクラス側でTrueに上書きする
     ignores_klutz = False
+    # 瀕死を耐えた後に消費する持ち物（きあいのタスキ）はサブクラス側でTrueに上書きする
+    consumed_after_enduring = False
 
     def __init__(self, id: int):
         self.id = id
@@ -90,7 +92,8 @@ class BaseItem:
         pass
 
     # 瀕死になる攻撃ダメージをHP1で耐えるならTrueを返す（こらえるが優先される）
-    def try_endure_fatal_hit(self, battle, defender) -> bool:
+    # had_full_hpは、その技を受ける前にHPが満タンだったかどうか（複数回攻撃では1発目の前のHPで決まる）
+    def try_endure_fatal_hit(self, battle, defender, had_full_hp: bool) -> bool:
         return False
 
     # ---- 攻撃後 ----

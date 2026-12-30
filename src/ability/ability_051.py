@@ -17,8 +17,7 @@ class DrySkin(HealingAbsorbAbility):
             return DRY_SKIN_FIRE_MULTIPLIER
         return 1.0
 
-    def on_end_of_turn(self, battle, pokemon):
-        weather = battle.get_effective_weather()
+    def on_weather_residual(self, battle, pokemon, weather):
         if weather == "rain":
             # HPが満タンなら回復せず、メッセージも出ない
             if pokemon.current_status.current_hp < pokemon.status.hp:

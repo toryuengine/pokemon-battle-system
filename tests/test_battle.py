@@ -539,3 +539,135 @@ def test_transform_with_power_trick_reverts_to_original_stats(power_trick_before
     battle.switch_in(battle.trainer1, 1)
     assert (transformer.status.atk, transformer.status.defense) == (original_atk, original_def)
     assert not transformer.current_status.is_power_trick_active
+
+
+# ---- Issueに登録したバグ（54・49・50・55・56・52）の再現テスト ----
+
+# しねんのずつきのひるみ率は20%
+def test_zen_headbutt_flinch_chance():
+    assert create_move(move_id_of("しねんのずつき")).effects == [("flinch", "target", 0.2)]
+
+
+# 溜め中にねむり等で動けなかったら、溜めは中断され、隠れていた個体は姿を現す
+def test_charge_is_cancelled_when_unable_to_act():
+    user = make("ダグトリオ", ["あなをほる"])
+    battle = Battle(user, make("カビゴン", ["つるぎのまい"]), rng=random.Random(0))
+    play_one_turn(battle)
+    assert user.current_status.is_invulnerable
+
+    user.current_status.status_condition = "sleep"
+    user.current_status.sleep_turns_remaining = 3
+    play_one_turn(battle)
+    assert user.current_status.charging_move is None
+    assert not user.current_status.is_invulnerable
+
+
+# 場を退くと、溜め・回避・反動硬直・直前に使った技・受けた技の記録が消える
+def test_switching_out_clears_charge_recharge_and_last_move():
+    user = make("ダグトリオ", ["あなをほる"])
+    trainer = Trainer([user, make("カビゴン", ["つるぎのまい"])])
+    battle = Battle(trainer, make("カビゴン", ["つるぎのまい"]), rng=random.Random(0))
+    play_one_turn(battle)
+    status = user.current_status
+    status.must_recharge = True
+    status.last_hit_by_type = "ノーマル"
+    assert status.last_move_used_id is not None
+
+    battle.switch_in(trainer, 1)
+    battle.switch_in(trainer, 0)
+    assert status.charging_move is None
+    assert not status.is_invulnerable
+    assert not status.must_recharge
+    assert status.last_move_used_id is None
+    assert status.last_hit_by_type is None
+
+
+# きあいのタスキは、満タンで受けた複数回攻撃を最後まで耐えてから消費する。満タンでなければ耐えない
+@pytest.mark.parametrize("missing_hp, survives", [(0, True), (1, False)])
+def test_focus_sash_lasts_through_multi_hit(monkeypatch, missing_hp, survives):
+    monkeypatch.setattr(battle_module, "check_hit", lambda hitrate, rng: True)
+    user = make("カイロス", ["ダブルアタック"])
+    user.status.atk = 9999
+    target = make("フーディン", ["つるぎのまい"], item="きあいのタスキ")
+    target.current_status.current_hp -= missing_hp
+    battle = Battle(user, target, rng=random.Random(0))
+
+    result = battle.use_move(user, target, user.moves[0])
+    assert result["hit_count"] == (2 if survives else 1)
+    assert target.current_status.current_hp == (1 if survives else 0)
+    assert (target.item is None) is survives
+
+
+# おうじゃのしるし・するどいキバは、決まった技にだけひるみ効果を付ける
+@pytest.mark.parametrize("item", ["おうじゃのしるし", "するどいキバ"])
+@pytest.mark.parametrize("move_name, can_flinch", [
+    ("じしん", True), ("なみのり", True), ("インファイト", True), ("はどうだん", True),
+    ("サイコキネシス", False), ("10まんボルト", False), ("れいとうビーム", False), ("のしかかり", False),
+])
+def test_flinch_item_only_affects_listed_moves(monkeypatch, item, move_name, can_flinch):
+    monkeypatch.setattr("item.attack.FLINCH_ITEM_CHANCE", 1.0)
+    monkeypatch.setattr(battle_module, "check_hit", lambda hitrate, rng: True)
+    user = make("カビゴン", [move_name], item=item)
+    target = make("ハガネール", ["つるぎのまい"], level=100)
+    target.type1, target.type2 = 0, None
+    battle = Battle(user, target, rng=random.Random(0))
+    battle.use_move(user, target, user.moves[0])
+    assert target.current_status.is_flinched is can_flinch
+
+
+# たべのこしの回復は、どくのダメージより先
+def test_leftovers_heals_before_poison_damage():
+    holder = make("カビゴン", ["つるぎのまい"], item="たべのこし")
+    max_hp = holder.status.hp
+    holder.current_status.current_hp = max_hp // 8
+    holder.current_status.status_condition = "poison"
+    battle = Battle(holder, make("カビゴン", ["つるぎのまい"]), rng=random.Random(0))
+    battle.process_end_of_turn()
+    assert holder.current_status.current_hp == max_hp // 8 + max_hp // 16 - max_hp // 8
+
+
+# 天候は先に残りターンを減らすので、終わるターンにはダメージも天候による回復も無い
+def test_no_weather_damage_on_final_turn():
+    target = make("カビゴン", ["つるぎのまい"])
+    battle = Battle(target, make("カビゴン", ["つるぎのまい"]), rng=random.Random(0))
+    battle.weather = "sandstorm"
+    battle.weather_turns_remaining = 2
+    battle.process_end_of_turn()
+    hp = target.current_status.current_hp
+    assert hp == target.status.hp - target.status.hp // 16
+    battle.process_end_of_turn()
+    assert battle.weather is None
+    assert target.current_status.current_hp == hp
+
+
+# ターン終了時の処理は素早い側から行う（トリックルーム中は遅い側から）
+@pytest.mark.parametrize("trick_room_turns, expected", [
+    (0, ["ダグトリオ", "カビゴン"]), (3, ["カビゴン", "ダグトリオ"]),
+])
+def test_end_of_turn_goes_in_speed_order(monkeypatch, trick_room_turns, expected):
+    slow = make("カビゴン", ["つるぎのまい"])
+    fast = make("ダグトリオ", ["つるぎのまい"])
+    battle = Battle(slow, fast, rng=random.Random(0))
+    battle.trick_room_turns_remaining = trick_room_turns
+    for pokemon in (slow, fast):
+        pokemon.current_status.status_condition = "poison"
+    order = []
+    monkeypatch.setattr(battle, "apply_indirect_damage", lambda pokemon, damage: order.append(pokemon.name))
+    battle.process_end_of_turn()
+    assert order == expected
+
+
+# みらいよちは、どく等のダメージより後に当たる
+def test_future_sight_hits_after_status_damage(monkeypatch):
+    monkeypatch.setattr(battle_module, "check_hit", lambda hitrate, rng: True)
+    target = make("カビゴン", ["つるぎのまい"], item="オボンのみ")
+    max_hp = target.status.hp
+    target.current_status.current_hp = max_hp // 2 + 1
+    target.current_status.status_condition = "poison"
+    battle = Battle(make("フーディン", ["つるぎのまい"]), target, rng=random.Random(0))
+    battle.trainer2.future_sight_turns_remaining = 1
+    battle.trainer2.future_sight_damage = max_hp // 2 + 1
+    battle.trainer2.future_sight_hitrate = 100
+    battle.process_end_of_turn()
+    # どくでHPが1/2以下になってオボンのみで回復してから、みらいよちを受けるので倒れない
+    assert target.current_status.current_hp == max_hp // 4 - max_hp // 8

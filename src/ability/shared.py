@@ -102,8 +102,8 @@ class WeatherSpeedAbility(BaseAbility):
 class WeatherHealAbility(BaseAbility):
     weather = None
 
-    def on_end_of_turn(self, battle, pokemon):
-        if battle.get_effective_weather() != self.weather:
+    def on_weather_residual(self, battle, pokemon, weather):
+        if weather != self.weather:
             return
         # HPが満タンなら回復せず、メッセージも出ない
         if pokemon.current_status.current_hp < pokemon.status.hp:
