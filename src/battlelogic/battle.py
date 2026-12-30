@@ -646,14 +646,15 @@ class Battle:
             trainer.toxic_spikes = min(2, trainer.toxic_spikes + 1)
 
     # 壁(リフレクター/ひかりのかべ)をtrainerの場に張る（5ターン継続。使ったポケモンがひかりのねんどを持っていれば8ターン）
+    # 同じ壁が既に効果中なら失敗する（残りターンは延びない）
     def set_screen(self, trainer: Trainer, screen_type: str, user: Pokemon = None):
         duration = SCREEN_DURATION
         if user is not None:
             duration = user.held_item.get_screen_duration(duration)
 
-        if screen_type == "reflect":
+        if screen_type == "reflect" and trainer.reflect_turns_remaining <= 0:
             trainer.reflect_turns_remaining = duration
-        elif screen_type == "light_screen":
+        elif screen_type == "light_screen" and trainer.light_screen_turns_remaining <= 0:
             trainer.light_screen_turns_remaining = duration
 
     # 両トレーナーの壁・しんぴのまもりの残りターンを1減らす
@@ -795,7 +796,11 @@ class Battle:
     # 天候を変える（5ターン継続）。にほんばれ・あまごい・すなあらし・あられから呼ばれる
     # 使ったポケモンが対応する岩（あついいわ・しめったいわ・つめたいいわ）を持っていれば8ターン継続する
     # permanent=True（すなおこし・ゆきふらし）なら、第4世代仕様でターン経過では終わらない（残りターンをNoneにする）
+    # 技で今と同じ天候にしようとすると失敗する（残りターンは延びず、特性による永続の天候も縮まない）
+    # 特性なら、技による同じ天候を永続に変えられる（第4世代仕様）
     def set_weather(self, weather, user: Pokemon = None, permanent: bool = False):
+        if self.weather == weather and not permanent:
+            return
         self.weather = weather
         self.weather_turns_remaining = WEATHER_DURATION
         if permanent:
