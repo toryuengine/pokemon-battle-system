@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence
 
 from battlelogic.battle import Battle
+from battlelogic.volatile import get_volatile_names
 from factory.generation import FactoryPokemon
 from factory.hint import Hint
 from battlelogic.events import BattleEvent
@@ -22,28 +23,6 @@ from pokemon import Pokemon
 from trainer import Trainer
 
 STAGE_NAMES = ("atk", "defense", "spatk", "spdef", "spd", "accuracy", "evasion")
-
-
-# 場に出ている個体の、見て分かる一時的な状態の名前と、その判定
-VOLATILE_FLAGS = (
-    ("confused", lambda status: status.confusion_turns_remaining > 0),
-    ("substitute", lambda status: status.substitute_hp > 0),
-    ("seeded", lambda status: status.is_seeded),
-    ("cursed", lambda status: status.is_cursed),
-    ("ingrained", lambda status: status.is_ingrained),
-    ("aqua_ring", lambda status: status.has_aqua_ring),
-    ("taunted", lambda status: status.taunt_turns_remaining > 0),
-    ("encored", lambda status: status.encore_move is not None),
-    ("disabled", lambda status: status.disabled_move is not None),
-    ("tormented", lambda status: status.is_tormented),
-    ("perish_song", lambda status: status.perish_turns_remaining > 0),
-    ("drowsy", lambda status: status.yawn_turns_remaining > 0),
-    ("infatuated", lambda status: status.infatuated_by is not None),
-    ("trapped", lambda status: status.trapped_by is not None),
-    ("bound", lambda status: status.bound_turns_remaining > 0),
-    ("charging", lambda status: status.charging_move is not None),
-    ("recharging", lambda status: status.must_recharge),
-)
 
 
 @dataclass
@@ -131,7 +110,7 @@ def _stages_of(battle: Battle, pokemon: Pokemon) -> Dict[str, int]:
 
 
 def _volatile_of(pokemon: Pokemon) -> tuple:
-    return tuple(name for name, check in VOLATILE_FLAGS if check(pokemon.current_status))
+    return get_volatile_names(pokemon.current_status)
 
 
 # 壁が張られてからの経過ターン数（無ければNone）

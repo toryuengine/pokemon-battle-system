@@ -1437,3 +1437,112 @@ def test_flash_fire_boost_is_applied_in_damage_formula():
             user.ability.is_active = is_active
             damage = calculate_damage(user, target, move, attacker_ability=user.ability, is_critical=False, rng=rng)
             assert damage == expected
+
+
+# ---- 対戦の経過に足した出来事（Issue 67） ----
+
+# battleに記録されたイベントのうち、kindのもののdataを返す
+def event_data(battle, kind):
+    return [event.data for event in battle.events if event.kind == kind]
+
+
+# 能力ランクの変化は、変わった能力ごとに前後の値で記録される
+def test_stat_stage_events():
+    user = make("カビゴン", ["つるぎのまい"])
+    battle = Battle(user, make("カビゴン", ["つるぎのまい"]), rng=random.Random(0))
+    battle.execute_move_action(user, user.moves[0])
+    assert event_data(battle, "stat_stage") == [{"party_index": 0, "stat": "atk", "before": 0, "after": 2}]
+
+
+# 交代で能力ランク・一時的な状態がリセットされたことや、バトンタッチで引き継いだことは、変化として記録しない
+@pytest.mark.parametrize("baton_pass", [False, True])
+def test_switching_does_not_record_stage_changes(baton_pass):
+    trainer = Trainer([make("カビゴン", ["つるぎのまい"]), make("ハガネール", ["つるぎのまい"])])
+    battle = Battle(trainer, make("カビゴン", ["つるぎのまい"]), rng=random.Random(0))
+    battle.stages1.atk = 2
+    battle.pokemon1.current_status.substitute_hp = 10
+    battle.record_state_changes()
+    battle.events.clear()
+    battle.switch_in(trainer, 1, baton_pass=baton_pass)
+    battle.record_state_changes()
+    assert battle.stages1.atk == (2 if baton_pass else 0)
+    assert event_data(battle, "stat_stage") == event_data(battle, "volatile") == []
+
+
+# 一時的な状態が付いた・解けたことと、天候の開始・終了が記録される
+def test_volatile_and_weather_events():
+    user = make("カビゴン", ["みがわり", "あまごい"])
+    battle = Battle(user, make("カビゴン", ["つるぎのまい"]), rng=random.Random(0))
+    battle.execute_move_action(user, user.moves[0])
+    battle.execute_move_action(user, user.moves[1])
+    battle.apply_substitute_damage(user, 9999)
+    battle.weather_turns_remaining = 1
+    battle.tick_weather()
+    battle.record_state_changes()
+    assert event_data(battle, "volatile") == [{"party_index": 0, "name": "substitute", "active": True},
+                                              {"party_index": 0, "name": "substitute", "active": False}]
+    assert event_data(battle, "weather") == [{"before": None, "after": "rain"}, {"before": "rain", "after": None}]
+
+
+# 行動できなかった理由が記録される
+@pytest.mark.parametrize("reason", ["sleep", "freeze", "paralysis", "flinch", "confusion", "infatuation", "recharge",
+                                    "truant"])
+def test_cant_move_reason(monkeypatch, reason):
+    user = make("カビゴン", ["つるぎのまい"], ability="なまけ" if reason == "truant" else None)
+    battle = Battle(user, make("カビゴン", ["つるぎのまい"]), rng=random.Random(0))
+    # 確率の判定は、必ず動けない側にする（こおりだけは、解けない側）
+    monkeypatch.setattr(battle.rng, "random", lambda: 0.99 if reason == "freeze" else 0.0)
+    status = user.current_status
+    status.sleep_turns_remaining = 3
+    if reason in ("sleep", "freeze", "paralysis"):
+        status.status_condition = reason
+    status.is_flinched = reason == "flinch"
+    status.confusion_turns_remaining = 3 if reason == "confusion" else 0
+    status.infatuated_by = battle.pokemon2 if reason == "infatuation" else None
+    status.must_recharge = reason == "recharge"
+    if reason == "truant":
+        battle.execute_move_action(user, user.moves[0])
+    battle.execute_move_action(user, user.moves[0])
+    assert event_data(battle, "cant_move") == [{"party_index": 0, "reason": reason}]
+
+
+# 選んだ後に制限を受けて出せなかった技にも、理由が付く
+def test_restricted_move_reason():
+    user = make("カビゴン", ["つるぎのまい"])
+    battle = Battle(user, make("カビゴン", ["つるぎのまい"]), rng=random.Random(0))
+    user.current_status.taunt_turns_remaining = 3
+    battle.execute_move_action(user, user.moves[0])
+    assert event_data(battle, "cant_move")[0]["reason"] == "taunted"
+
+
+# 変化技が何も起こさなければ「失敗した」、命中判定で外れたら「外れた」になる
+@pytest.mark.parametrize("move_name, setup, failed", [
+    ("つるぎのまい", lambda b: None, False),
+    ("つるぎのまい", lambda b: setattr(b.stages1, "atk", 6), True),
+    ("でんじは", lambda b: None, False),
+    ("でんじは", lambda b: setattr(b.pokemon2.current_status, "status_condition", "burn"), True),
+    ("ねむる", lambda b: None, True),
+    ("あまごい", lambda b: setattr(b, "weather", "rain"), True),
+    ("ステルスロック", lambda b: None, False),
+    ("ステルスロック", lambda b: setattr(b.trainer2, "stealth_rock", True), True),
+    ("まもる", lambda b: None, False),
+    ("じこあんじ", lambda b: None, False),
+    ("ねごと", lambda b: None, True),
+    ("うらみ", lambda b: None, True),
+])
+def test_status_move_failure_is_recorded(monkeypatch, move_name, setup, failed):
+    monkeypatch.setattr(battle_module, "check_hit", lambda hitrate, rng: True)
+    user = make("カビゴン", [move_name])
+    target = make("カビゴン", ["つるぎのまい"])
+    battle = Battle(user, target, rng=random.Random(0))
+    setup(battle)
+    result = battle.use_move(user, target, user.moves[0])
+    assert (result["failed"], result["missed"]) == (failed, False)
+
+
+def test_missed_move_is_not_a_failure(monkeypatch):
+    monkeypatch.setattr(battle_module, "check_hit", lambda hitrate, rng: False)
+    user = make("カビゴン", ["でんじは"])
+    battle = Battle(user, make("カビゴン", ["つるぎのまい"]), rng=random.Random(0))
+    result = battle.use_move(user, battle.pokemon2, user.moves[0])
+    assert (result["failed"], result["missed"]) == (False, True)
