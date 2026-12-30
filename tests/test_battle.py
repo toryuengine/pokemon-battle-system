@@ -685,3 +685,51 @@ def test_hp_based_power_thresholds(current_hp, power):
     user.status.hp = 271
     user.current_status.current_hp = current_hp
     assert damage_module.get_hp_based_power(user) == power
+
+
+# 壁は、同じ壁が効果中なら張り直せない（もう片方の壁は張れる）。効果が切れれば張り直せる
+@pytest.mark.parametrize("move_name, attribute, other_name, other_attribute", [
+    ("リフレクター", "reflect_turns_remaining", "ひかりのかべ", "light_screen_turns_remaining"),
+    ("ひかりのかべ", "light_screen_turns_remaining", "リフレクター", "reflect_turns_remaining"),
+])
+def test_screen_fails_while_active(move_name, attribute, other_name, other_attribute):
+    user = make("バリヤード", [move_name, other_name])
+    target = make("カビゴン", ["つるぎのまい"])
+    battle = Battle(user, target, rng=random.Random(0))
+    setattr(battle.trainer1, attribute, 2)
+
+    battle.use_move(user, target, user.moves[0])
+    battle.use_move(user, target, user.moves[1])
+    assert getattr(battle.trainer1, attribute) == 2
+    assert getattr(battle.trainer1, other_attribute) == 5
+
+    setattr(battle.trainer1, attribute, 0)
+    battle.use_move(user, target, user.moves[0])
+    assert getattr(battle.trainer1, attribute) == 5
+
+
+# 天候を変える技は、同じ天候の間は失敗する（永続の天候も縮まない）。違う天候には変えられる
+@pytest.mark.parametrize("move_name, weather", [
+    ("にほんばれ", "sun"), ("あまごい", "rain"), ("すなあらし", "sandstorm"), ("あられ", "hail"),
+])
+@pytest.mark.parametrize("turns", [2, None])
+def test_weather_move_fails_during_same_weather(move_name, weather, turns):
+    user = make("カビゴン", [move_name])
+    target = make("カビゴン", ["つるぎのまい"])
+    battle = Battle(user, target, rng=random.Random(0))
+    battle.weather, battle.weather_turns_remaining = weather, turns
+    battle.use_move(user, target, user.moves[0])
+    assert (battle.weather, battle.weather_turns_remaining) == (weather, turns)
+
+    battle.weather = "rain" if weather != "rain" else "sun"
+    battle.use_move(user, target, user.moves[0])
+    assert (battle.weather, battle.weather_turns_remaining) == (weather, 5)
+
+
+# すなおこしは、技による残り2ターンのすなあらしを永続に変える（第4世代仕様）
+def test_weather_ability_makes_same_weather_permanent():
+    setter = make("カバルドン", ["つるぎのまい"], ability="すなおこし")
+    battle = Battle(setter, make("カビゴン", ["つるぎのまい"]), rng=random.Random(0))
+    battle.weather, battle.weather_turns_remaining = "sandstorm", 2
+    battle.activate_switch_in_abilities([setter])
+    assert (battle.weather, battle.weather_turns_remaining) == ("sandstorm", None)
