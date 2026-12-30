@@ -8,6 +8,7 @@ CATEGORY_STATUS = 2
 
 # 天候によって回復量が変わる回復技のID（こうごうせい・あさのひざし・つきのひかり）
 WEATHER_HEAL_MOVE_IDS = (13, 251, 253)
+DREAM_EATER_MOVE_ID = 112  # ゆめくい
 
 
 class BaseMove:
@@ -134,7 +135,7 @@ class BaseMove:
         #   ("mimic",)     相手が直前に使った技を自分の技として写す（ものまね）
         #   ("transform",) 相手の見た目・実数値(HP以外)・技・特性をコピーして変身する（へんしん。今のデータには使う技が無い）
         #   ("self_switch",) 攻撃後、自分から手持ちの生きている次の1体に強制的に交代する（とんぼがえり）
-        #   ("type_change_resist",) 自分のタイプを、直前に受けた技のタイプを半減/無効にするタイプに変える（テクスチャー2）
+        #   ("type_change_resist",) 自分のタイプを、相手が最後に使った技のタイプを半減/無効にするタイプに変える（テクスチャー2）
         #   ("identify",)  相手を見破る。相手の回避ランクを無視し、ゴーストタイプの無効化も無視する（みやぶる）
         #   ("protect",)   このターンの間、相手の技をほぼ全て防ぐ（まもる・みきり）。連続成功で成功率が下がる
         #   ("endure",)    このターンの間、瀕死になるはずの攻撃をHP1で耐える（こらえる）。連続成功で成功率が下がる
@@ -245,7 +246,8 @@ class BaseMove:
 
             elif kind == "drain":
                 _, ratio = effect
-                battle.apply_drain(attacker, damage, ratio, defender)
+                # 第4世代仕様で、ゆめくいはヘドロえきの影響を受けない
+                battle.apply_drain(attacker, damage, ratio, None if self.id == DREAM_EATER_MOVE_ID else defender)
 
             elif kind == "heal":
                 _, ratio = effect

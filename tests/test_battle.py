@@ -12,6 +12,7 @@ from battlelogic import battle as battle_module
 from battlelogic import damage as damage_module
 from battlelogic.battle import Battle
 from battlelogic.damage import calculate_damage, get_weather_power_multiplier
+from battlelogic.type_chart import get_multiplier
 from factory.battle_runner import OpponentKnowledge
 from item.itemfactory import create_item
 from move.movefactory import create_move
@@ -573,7 +574,7 @@ def test_switching_out_clears_charge_recharge_and_last_move():
     play_one_turn(battle)
     status = user.current_status
     status.must_recharge = True
-    status.last_hit_by_type = "ノーマル"
+    status.last_move_used_type = "ノーマル"
     assert status.last_move_used_id is not None
 
     battle.switch_in(trainer, 1)
@@ -582,7 +583,7 @@ def test_switching_out_clears_charge_recharge_and_last_move():
     assert not status.is_invulnerable
     assert not status.must_recharge
     assert status.last_move_used_id is None
-    assert status.last_hit_by_type is None
+    assert status.last_move_used_type is None
 
 
 # きあいのタスキは、満タンで受けた複数回攻撃を最後まで耐えてから消費する。満タンでなければ耐えない
@@ -1090,3 +1091,116 @@ def test_toxic_spikes_with_passed_substitute(name, has_substitute, condition, la
     assert battle.pokemon1 is receiver
     assert receiver.current_status.status_condition == condition
     assert trainer.toxic_spikes == layers_left
+
+
+# ---- Issueに登録したバグ（61）の再現テスト ----
+
+# みらいよちのダメージは、こらえるでは耐えられない（きあいのタスキでは耐える）
+@pytest.mark.parametrize("item, remaining_hp", [(None, 0), ("きあいのタスキ", 1)])
+def test_endure_does_not_stop_future_sight(monkeypatch, item, remaining_hp):
+    monkeypatch.setattr(battle_module, "check_hit", lambda hitrate, rng: True)
+    target = make("カビゴン", ["こらえる"], item=item)
+    battle = Battle(make("フーディン", ["つるぎのまい"]), target, rng=random.Random(0))
+    target.current_status.is_enduring = True
+    battle.trainer2.future_sight_turns_remaining = 1
+    battle.trainer2.future_sight_damage = 9999
+    battle.trainer2.future_sight_hitrate = 100
+    battle.apply_future_sight()
+    assert target.current_status.current_hp == remaining_hp
+
+
+# ゆめくいは、ヘドロえきの相手からも回復できる。ギガドレインはダメージを受ける
+@pytest.mark.parametrize("move_name, heals", [("ゆめくい", True), ("ギガドレイン", False)])
+def test_dream_eater_ignores_liquid_ooze(monkeypatch, move_name, heals):
+    monkeypatch.setattr(battle_module, "check_hit", lambda hitrate, rng: True)
+    user = make("フーディン", [move_name])
+    user.current_status.current_hp = 60
+    target = make("カビゴン", ["つるぎのまい"], ability="ヘドロえき")
+    target.current_status.status_condition = "sleep"
+    battle = Battle(user, target, rng=random.Random(0))
+    battle.use_move(user, target, user.moves[0])
+    assert (user.current_status.current_hp > 60) is heals
+    assert user.current_status.current_hp != 60
+
+
+# テクスチャー2は、相手が最後に使った技のタイプで決まる（変化技・外れた技でもよい）
+@pytest.mark.parametrize("move_name", ["10まんボルト", "でんじは"])
+def test_conversion2_uses_opponents_last_move(monkeypatch, move_name):
+    monkeypatch.setattr(battle_module, "check_hit", lambda hitrate, rng: hitrate == 0)
+    user = make("ポリゴン2", ["テクスチャー2"])
+    target = make("カビゴン", [move_name])
+    battle = Battle(user, target, rng=random.Random(0))
+    original_type = user.type1
+    battle.use_move(user, target, user.moves[0])
+    assert user.type1 == original_type
+
+    battle.use_move(target, user, target.moves[0])
+    battle.use_move(user, target, user.moves[0])
+    assert user.type1 != original_type
+    assert get_multiplier("でんき", user.type1) <= 0.5
+
+
+# テクスチャー2は、ねごとで出した技ならその技のタイプを、ウェザーボールなら変わった後のタイプを見る。
+# タイプの無い（???）のろいの後は失敗する
+def test_conversion2_with_called_and_typeless_moves():
+    user = make("ポリゴン2", ["テクスチャー2"])
+    target = make("カビゴン", ["ねごと", "10まんボルト"])
+    target.current_status.status_condition = "sleep"
+    battle = Battle(user, target, rng=random.Random(0))
+    battle.use_move(target, user, target.moves[0])
+    assert target.current_status.last_move_used_type == "でんき"
+
+    battle.weather = "rain"
+    battle.use_move(target, user, create_move(move_id_of("ウェザーボール")))
+    assert target.current_status.last_move_used_type == "みず"
+
+    battle.use_move(target, user, create_move(move_id_of("のろい")))
+    original_type = user.type1
+    battle.use_move(user, target, user.moves[0])
+    assert user.type1 == original_type
+
+
+# はたきおとされた個体は、自分から使っても相手から使われても、トリックで持ち物を得られない（交代しても続く）
+@pytest.mark.parametrize("knocked_off_side_uses_trick", [True, False])
+def test_trick_fails_after_knock_off(knocked_off_side_uses_trick):
+    attacker = make("カビゴン", ["はたきおとす", "トリック"], item="たべのこし")
+    target = make("カビゴン", ["トリック"], item="オボンのみ")
+    trainer = Trainer([target, make("ハガネール", ["つるぎのまい"])])
+    battle = Battle(attacker, trainer, rng=random.Random(0))
+    battle.perform_knock_off(attacker, target)
+    battle.switch_in(trainer, 1)
+    battle.switch_in(trainer, 0)
+    held_item = attacker.item
+
+    if knocked_off_side_uses_trick:
+        battle.use_move(target, attacker, target.moves[0])
+    else:
+        battle.use_move(attacker, target, attacker.moves[1])
+    assert attacker.item is held_item
+    assert target.item is None
+
+
+# プレッシャーの相手がいると、相手の場・場全体に向けた技のPPも2減る。自分・自分の場に向けた技は1だけ減る
+@pytest.mark.parametrize("move_name, cost", [
+    ("ステルスロック", 2), ("まきびし", 2), ("どくびし", 2), ("あまごい", 2), ("ほろびのうた", 2),
+    ("トリックルーム", 2), ("じこあんじ", 2), ("テクスチャー2", 2), ("サイコキネシス", 2), ("でんじは", 2),
+    ("リフレクター", 1), ("しんぴのまもり", 1), ("つるぎのまい", 1), ("まもる", 1),
+])
+def test_pressure_pp_cost(move_name, cost):
+    user = make("カビゴン", [move_name])
+    target = make("カビゴン", ["つるぎのまい"], ability="プレッシャー")
+    battle = Battle(user, target, rng=random.Random(0))
+    battle.use_move(user, target, user.moves[0])
+    assert user.moves[0].current_pp == user.moves[0].pp - cost
+
+
+# ねごとでプレッシャーの相手に向けた技を出すと、ねごとのPPが2減る（呼び出した技のPPは減らない）
+@pytest.mark.parametrize("called_name, cost", [("サイコキネシス", 2), ("つるぎのまい", 1)])
+def test_sleep_talk_pressure(called_name, cost):
+    user = make("カビゴン", ["ねごと", called_name])
+    user.current_status.status_condition = "sleep"
+    target = make("カビゴン", ["つるぎのまい"], ability="プレッシャー")
+    battle = Battle(user, target, rng=random.Random(0))
+    battle.use_move(user, target, user.moves[0])
+    assert user.moves[0].current_pp == user.moves[0].pp - cost
+    assert user.moves[1].current_pp == user.moves[1].pp
