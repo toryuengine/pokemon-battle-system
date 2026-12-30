@@ -51,8 +51,9 @@ class CurrentStatus:
     confusion_turns_remaining: int = 0
     # 直前に使った技のID（ものまね・アンコール・かなしばり・うらみ等の対象を判定するために使う）。まだ何も使っていなければNone
     last_move_used_id: Optional[int] = None
-    # 直前に受けたダメージ技のタイプ（テクスチャー2が変化先を判定するために使う）。まだ受けていなければNone
-    last_hit_by_type: Optional[str] = None
+    # 相手が最後に出した技のタイプを参照する技（テクスチャー2）のための、自分が最後に出した技のタイプ。
+    # ねごと・まねっこで出した技なら、出した技のタイプ。まだ何も使っていなければNone
+    last_move_used_type: Optional[str] = None
     # みやぶるで「見破られた」状態かどうか。Trueの間は相手の回避ランクを無視して命中判定し、
     # ノーマル/かくとう技に対するゴーストタイプの無効化も無視する。場を退くと解除される
     is_identified: bool = False
@@ -207,6 +208,8 @@ class Pokemon:
         self.item: Optional[BaseItem] = create_item(set_data["item"]) if set_data["item"] is not None else None
         # 最後に消費した持ち物（リサイクルで取り戻す対象）。まだ何も消費していなければNone
         self.consumed_item: Optional[BaseItem] = None
+        # はたきおとすで持ち物を落とされたかどうか。第4世代仕様で、落とされた個体は対戦が終わるまでトリックが成功しない
+        self.is_item_knocked_off = False
 
         self.moves: List[BaseMove] = []
         for move_id in set_data["move"]:

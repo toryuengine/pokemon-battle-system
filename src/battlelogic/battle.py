@@ -9,7 +9,7 @@ from battlelogic.events import BattleEvent
 from battlelogic.stat_stage import StatStages, accuracy_stage_multiplier, stage_multiplier
 from battlelogic.type_chart import (TYPE_ID_FLYING, TYPE_ID_GHOST, TYPE_ID_NORMAL, get_effectiveness, get_move_effectiveness,
                                     get_multiplier)
-from move.base_move import CATEGORY_PHYSICAL, CATEGORY_SPECIAL, CATEGORY_STATUS, BaseMove
+from move.base_move import CATEGORY_PHYSICAL, CATEGORY_SPECIAL, CATEGORY_STATUS, DREAM_EATER_MOVE_ID, BaseMove
 from move.movefactory import create_move
 from move.struggle import Struggle
 from pokemon import Pokemon, PokemonStatus
@@ -111,14 +111,19 @@ SUBSTITUTE_HP_RATIO = 1 / 4
 # 相手に向けた効果のうち、みがわりを無視して届くもの（第4世代仕様: ほえる・ちょうはつ・アンコール・かなしばり・
 # いちゃもん・うらみ・メロメロ・みやぶる）
 SUBSTITUTE_BYPASS_EFFECT_KINDS = {"force_switch", "taunt", "encore", "disable", "torment", "spite", "attract", "identify"}
-# ダメージ技のうち、みがわりがいる相手には失敗するもの（ゆめくい。ギガドレイン等のほかの吸収技は身代わりに当たり、回復もする）
-DREAM_EATER_ID = 112
+
+# 相手に向けた技のほかに、相手がプレッシャーならPPが余分に減る効果（第4世代仕様: 相手の場・場全体・相手を参照する技。
+# 自分・自分の場に向けた技（壁・しんぴのまもり等）は減らない）
+PRESSURE_EFFECT_KINDS = {"set_hazard", "set_weather", "clear_stats", "perish_song", "trick_room", "psych_up",
+                         "type_change_resist"}
 
 # ねをはる・アクアリングの毎ターンの回復量と、やどりぎのタネで毎ターン奪うHP（いずれも最大HPに対する割合）
 INGRAIN_HEAL_RATIO = 1 / 16
 AQUA_RING_HEAL_RATIO = 1 / 16
 LEECH_SEED_DRAIN_RATIO = 1 / 8
 TYPE_ID_GRASS = 4
+# どのタイプでもない技のタイプ名（第4世代ののろい）。タイプの一覧・相性表には無い
+TYPE_NAME_NONE = "???"
 # あくびは使ったターンと次のターンの終わりに1ずつ減り、0になった時点でねむる
 YAWN_DURATION = 2
 # ねむるでねむるターン数（行動できないターン数。はやおきなら半分）
@@ -1120,6 +1125,8 @@ class Battle:
                       consumes_pp: bool = True, was_choice_locked: bool = False) -> dict:
         is_releasing_charge = attacker.current_status.charging_move is move
         is_continuing_rampage = attacker.current_status.rampage_move is move
+        # テクスチャー2が参照できるよう、実際に出した技のタイプを記録しておく（外れた・防がれた技も含む）
+        attacker.current_status.last_move_used_type = move.type
 
         # ソーラービームは晴れの間だけ、溜めターンを省略していきなり攻撃する
         skip_charge_turn = move.id == SOLAR_BEAM_ID and self.get_effective_weather() == "sun"
@@ -1170,7 +1177,7 @@ class Battle:
             # ねごと: 自分の他の技をランダムに1つ呼び出して使う
             # こだわり系の持ち物で固定された後（最初の1回は使える）・アンコール中は失敗する（第4世代仕様）
             if not was_choice_locked and attacker.current_status.encore_move is None:
-                result = self.perform_sleep_talk(attacker, defender, result)
+                result = self.perform_sleep_talk(attacker, defender, move, result)
         elif move.copies_last_used_move:
             # まねっこ: 場で最後に使われた技をその場で出す
             result = self.perform_copycat(attacker, defender, move, result)
@@ -1228,10 +1235,24 @@ class Battle:
         charging_move = defender.current_status.charging_move
         return charging_move is not None and charging_move.id in move.hits_during_charge_move_ids
 
-    # moveのPPを1消費する。相手に向けた技で、相手がプレッシャーならさらに1消費する
+    # moveを使うと、相手(defender)のプレッシャーでPPが余分に減るかどうか
+    def is_pressured(self, attacker: Pokemon, defender: Pokemon, move: BaseMove) -> bool:
+        if not self.get_ability(defender).increases_opponent_pp_usage:
+            return False
+        return (self.is_move_blocked_by_protect(move, attacker)
+                or any(effect[0] in PRESSURE_EFFECT_KINDS for effect in move.effects))
+
+    # ねごと・まねっこ(caller_move)で出した技がプレッシャーの対象なら、出した技の代わりにねごと・まねっこのPPが余分に減る
+    # (1はねごと・まねっこを使った時点で消費済み)
+    def consume_pressure_pp_for_called_move(self, attacker: Pokemon, defender: Pokemon, caller_move: BaseMove,
+                                            called_move: BaseMove):
+        if self.is_pressured(attacker, defender, called_move):
+            caller_move.current_pp = max(0, caller_move.current_pp - 1)
+
+    # moveのPPを1消費する。プレッシャーの対象になる技ならさらに1消費する
     def consume_pp(self, attacker: Pokemon, defender: Pokemon, move: BaseMove):
         pp_cost = 1
-        if self.get_ability(defender).increases_opponent_pp_usage and self.is_move_blocked_by_protect(move, attacker):
+        if self.is_pressured(attacker, defender, move):
             pp_cost += 1
         move.current_pp = max(0, move.current_pp - pp_cost)
 
@@ -1239,6 +1260,7 @@ class Battle:
     def _resolve_move_hit(self, attacker: Pokemon, defender: Pokemon, move: BaseMove, result: dict) -> dict:
         # ウェザーボールのタイプ等、技を出す直前に決まる性質をここで確定させる
         move.prepare_for_use(self, attacker, defender)
+        attacker.current_status.last_move_used_type = move.type
 
         # 相手に向けた技かどうか（自分自身・場に向けた変化技は、相手の回避状態やまもるの影響を受けない）
         targets_opponent = self.is_move_blocked_by_protect(move, attacker)
@@ -1385,10 +1407,6 @@ class Battle:
             if result["hit_count"] > 0 and self.is_fainted(defender):
                 self.apply_faint_retaliation(attacker, defender, move)
 
-            # テクスチャー2が参照できるよう、受けた技のタイプを記録しておく（みがわりが受けた場合は本体は受けていない）
-            if result["hit_count"] > 0 and not last_hit_absorbed:
-                defender.current_status.last_hit_by_type = move.type
-
             # こおり状態の相手は、ほのおタイプの攻撃技を本体に受けると、こおりが解ける
             if (result["hit_count"] > 0 and not last_hit_absorbed and move.type == "ほのお" and not move.is_typeless
                     and defender.current_status.status_condition == "freeze" and not self.is_fainted(defender)):
@@ -1414,12 +1432,14 @@ class Battle:
     # had_full_hpは、その技を受ける前にHPが満タンだったかどうか
     # (実際に受けるダメージ, 持ち物で耐えたか) を返す。使い切りの持ち物は、技が終わった後に
     # consume_survival_itemで消費する（複数回攻撃の間は効果が続くため）
-    def apply_survival_effects(self, defender: Pokemon, damage: int, had_full_hp: bool) -> Tuple[int, bool]:
+    # can_endure=Falseなら、こらえるでは耐えられない（みらいよち）
+    def apply_survival_effects(self, defender: Pokemon, damage: int, had_full_hp: bool,
+                               can_endure: bool = True) -> Tuple[int, bool]:
         current_hp = defender.current_status.current_hp
         if damage < current_hp:
             return damage, False
 
-        if defender.current_status.is_enduring:
+        if can_endure and defender.current_status.is_enduring:
             return max(0, current_hp - 1), False
         if defender.held_item.try_endure_fatal_hit(self, defender, had_full_hp):
             return max(0, current_hp - 1), True
@@ -1654,10 +1674,11 @@ class Battle:
 
     # 相手に向けたmoveが、みがわりで防がれるかどうか（相手にみがわりがいるかどうかは呼び出し側で判定する）
     # ダメージ技は身代わりが受ける（防がれるのではない）ので対象外だが、ゆめくいは第4世代仕様で失敗する
+    # (ギガドレイン等のほかの吸収技は身代わりに当たり、回復もする)
     # 変化技は、相手に向けた効果がほえる・ちょうはつ等のみがわりを無視する効果だけなら防がれない
     def is_move_blocked_by_substitute(self, move: BaseMove, attacker: Pokemon = None) -> bool:
         if move.category != CATEGORY_STATUS:
-            return move.id == DREAM_EATER_ID
+            return move.id == DREAM_EATER_MOVE_ID
         return any(self.is_opponent_directed_effect(effect, attacker) and effect[0] not in SUBSTITUTE_BYPASS_EFFECT_KINDS
                    for effect in move.effects)
 
@@ -1777,7 +1798,7 @@ class Battle:
         self.apply_damage(attacker, recoil_damage)
 
     # attacker自身がdamageのratio分だけHPを回復する（ギガドレインなど）
-    # おおきなねっこを持っていれば回復量が1.3倍になる。吸った相手(target)がヘドロえきなら、回復する代わりに同じ量のダメージを受ける
+    # おおきなねっこを持っていれば回復量が1.3倍になる。吸った相手(target。ゆめくいなら渡さない)がヘドロえきなら、回復する代わりに同じ量のダメージを受ける
     def apply_drain(self, attacker, damage, ratio, target=None):
         # ゆうばく・みちづれで瀕死になっていれば回復しない
         if self.is_fainted(attacker):
@@ -1890,10 +1911,7 @@ class Battle:
             return result
 
         called_move = create_move(move_id)
-        # プレッシャーの相手に向けた技を出したら、まねっこのPPが余分に減る（1はまねっこを使った時点で消費済み）
-        if (self.get_ability(defender).increases_opponent_pp_usage
-                and self.is_move_blocked_by_protect(called_move, attacker)):
-            copycat_move.current_pp = max(0, copycat_move.current_pp - 1)
+        self.consume_pressure_pp_for_called_move(attacker, defender, copycat_move, called_move)
         # きりふだの威力・おんねんのように技の残りPPを使う処理は、まねっこのPPで行う
         called_move.current_pp = copycat_move.current_pp
         result = self._execute_move(attacker, defender, called_move, result, consumes_pp=False)
@@ -2004,12 +2022,13 @@ class Battle:
             return
         self.switch_in(trainer, next_index, reason="u_turn")
 
-    # テクスチャー2: 直前に受けた技のタイプを半減または無効にするタイプの中から1つ選び、単一タイプに変わる
-    # (現在自分が持っているタイプは候補から除く)。まだ何も技を受けていない、外れた技しか受けていない、
-    # 候補が無い場合は失敗する
+    # テクスチャー2: 相手が最後に使った技のタイプを半減または無効にするタイプの中から1つ選び、単一タイプに変わる
+    # (現在自分が持っているタイプは候補から除く)。変化技・外れた技・ねごと等で出した技も対象になる（第4世代仕様）
+    # 相手が場に出てからまだ技を使っていない、相手が瀕死、候補が無い（第4世代の「???」タイプののろい等）場合は失敗する
     def perform_type_change_resist(self, attacker: Pokemon):
-        hit_type = attacker.current_status.last_hit_by_type
-        if hit_type is None:
+        opponent = self.get_opponent(attacker)
+        move_type = opponent.current_status.last_move_used_type
+        if move_type is None or move_type == TYPE_NAME_NONE or self.is_fainted(opponent):
             return
 
         current_types = {attacker.type1, attacker.type2}
@@ -2018,7 +2037,7 @@ class Battle:
             type_id = int(type_id_str)
             if type_id in current_types:
                 continue
-            if get_multiplier(hit_type, type_id) <= 0.5:
+            if get_multiplier(move_type, type_id) <= 0.5:
                 candidates.append(type_id)
 
         if not candidates:
@@ -2056,9 +2075,9 @@ class Battle:
         status.infatuated_by = None
         status.used_move_ids = set()
         status.turns_on_field = 0
-        # 直前に使った技（アンコール・かなしばり・メトロノーム等）と、直前に受けた技（テクスチャー2）の記録も消える
+        # 直前に使った技（アンコール・かなしばり・メトロノーム等）の記録も消える
         status.last_move_used_id = None
-        status.last_hit_by_type = None
+        status.last_move_used_type = None
         # 反動硬直・ひるみ・まもる・こらえるも、場を退くと解除される
         status.must_recharge = False
         status.is_flinched = False
@@ -2132,6 +2151,7 @@ class Battle:
         attacker.current_status.is_grudge_active = True
 
     # はたきおとす: 相手の持ち物をはたき落とす（対戦中は戻らず、リサイクルでも取り戻せない）。ねんちゃくなら落とせない
+    # 第4世代仕様で、落とされた個体は以後トリックで持ち物を受け取れない（交代しても続く）
     def perform_knock_off(self, attacker: Pokemon, target: Pokemon):
         if self.is_shielded_by_substitute(target, attacker):
             return
@@ -2141,6 +2161,7 @@ class Battle:
             self.reveal_ability(target)
             return
         target.item = None
+        target.is_item_knocked_off = True
         self.on_item_lost(target)
 
     # むしくい・ついばむ: 相手の持っているきのみを奪って食べ、その効果を自分が得る（HP等の発動条件に関係なく食べる）
@@ -2158,10 +2179,13 @@ class Battle:
         if not self.is_fainted(attacker):
             berry.on_flung(self, attacker, attacker)
 
-    # トリック: 自分と相手の持ち物を入れ替える。両者とも持ち物が無い、または相手がねんちゃくなら失敗する
+    # トリック: 自分と相手の持ち物を入れ替える。両者とも持ち物が無い、相手がねんちゃく、
+    # またはどちらかが持ち物をはたきおとされていれば失敗する
     # 入れ替えた後は、こだわり系の持ち物による技の固定を解除する（受け取った側は次に使った技に固定される）
     def perform_trick(self, attacker: Pokemon, target: Pokemon):
         if attacker.item is None and target.item is None:
+            return
+        if attacker.is_item_knocked_off or target.is_item_knocked_off:
             return
         if self.get_target_ability(target, attacker).prevents_item_removal:
             self.reveal_ability(target)
@@ -2297,7 +2321,7 @@ class Battle:
 
     # ねごと: ねむっている間だけ使え、自分の他の技からランダムに1つ選んで使う（呼び出した技のPPは減らない）
     # ねごと自身・溜め技・きあいパンチ等は呼び出せない。ねむっていない、または呼び出せる技が無ければ失敗する
-    def perform_sleep_talk(self, attacker: Pokemon, defender: Pokemon, result: dict) -> dict:
+    def perform_sleep_talk(self, attacker: Pokemon, defender: Pokemon, sleep_talk_move: BaseMove, result: dict) -> dict:
         if attacker.current_status.status_condition != "sleep":
             return result
         candidates = [move for move in attacker.moves
@@ -2306,6 +2330,8 @@ class Battle:
             return result
 
         called_move = self.rng.choice(candidates)
+        attacker.current_status.last_move_used_type = called_move.type
+        self.consume_pressure_pp_for_called_move(attacker, defender, sleep_talk_move, called_move)
         if called_move.is_explosive and self.is_explosion_prevented(attacker):
             return result
         if called_move.user_faints_on_use:
@@ -2351,7 +2377,9 @@ class Battle:
                 self.apply_substitute_damage(target, trainer.future_sight_damage)
                 continue
             had_full_hp = target.current_status.current_hp == target.status.hp
-            damage, endured_by_item = self.apply_survival_effects(target, trainer.future_sight_damage, had_full_hp)
+            # 第4世代仕様で、みらいよちのダメージはこらえるでは耐えられない（きあいのタスキ等の持ち物では耐える）
+            damage, endured_by_item = self.apply_survival_effects(target, trainer.future_sight_damage, had_full_hp,
+                                                                  can_endure=False)
             self.apply_damage(target, damage)
             if endured_by_item:
                 self.consume_survival_item(target)
