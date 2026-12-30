@@ -777,3 +777,60 @@ def test_sucker_punch_fails_against_recharging_target(monkeypatch, must_recharge
     target.current_status.must_recharge = must_recharge
     play_one_turn(Battle(user, target, rng=random.Random(0)))
     assert (target.current_status.current_hp == target.status.hp) is must_recharge
+
+
+# ねごとは、こだわり系の持ち物で固定された後は失敗する（固定される前の最初の1回は使える）
+def test_sleep_talk_fails_after_choice_lock(monkeypatch):
+    monkeypatch.setattr(battle_module, "check_hit", lambda hitrate, rng: True)
+    user = make("カビゴン", ["ねごと", "のしかかり"], item="こだわりハチマキ")
+    user.current_status.status_condition = "sleep"
+    target = make("ハガネール", ["つるぎのまい"])
+    battle = Battle(user, target, rng=random.Random(0))
+    sleep_talk = user.moves[0]
+
+    assert battle.use_move(user, target, sleep_talk)["hit"]
+    assert user.current_status.choice_locked_move is sleep_talk
+    hp = target.current_status.current_hp
+    assert not battle.use_move(user, target, sleep_talk)["hit"]
+    assert target.current_status.current_hp == hp
+    # 失敗してもPPは減る
+    assert sleep_talk.current_pp == sleep_talk.pp - 2
+
+
+# ねごとは、ねごとをアンコールされている間は失敗する
+def test_sleep_talk_fails_while_encored(monkeypatch):
+    monkeypatch.setattr(battle_module, "check_hit", lambda hitrate, rng: True)
+    user = make("カビゴン", ["ねごと", "のしかかり"])
+    user.current_status.status_condition = "sleep"
+    target = make("ハガネール", ["アンコール"])
+    battle = Battle(user, target, rng=random.Random(0))
+    assert battle.use_move(user, target, user.moves[0])["hit"]
+    battle.use_move(target, user, target.moves[0])
+    assert user.current_status.encore_move is user.moves[0]
+    assert not battle.use_move(user, target, user.moves[0])["hit"]
+
+
+# アンコールで固定された技が他の制限で使えない間は、わるあがきになる。制限が無ければその技を出す
+@pytest.mark.parametrize("restriction", ["disable", "taunt", "torment", None])
+def test_encored_move_becomes_struggle_when_not_selectable(restriction):
+    user = make("カビゴン", ["つるぎのまい", "のしかかり"])
+    battle = Battle(user, make("ハガネール", ["つるぎのまい"]), rng=random.Random(0))
+    status = user.current_status
+    status.encore_move = user.moves[0]
+    status.encore_turns_remaining = 5
+    if restriction == "disable":
+        status.disabled_move = user.moves[0]
+    elif restriction == "taunt":
+        status.taunt_turns_remaining = 3
+    elif restriction == "torment":
+        status.is_tormented = True
+        status.last_move_used_id = user.moves[0].id
+
+    selected = battle.select_move(user)
+    if restriction is None:
+        assert selected is user.moves[0]
+        assert battle.get_selectable_moves(user) == ([user.moves[0]], True)
+    else:
+        assert selected.id == battle_module.STRUGGLE_ID
+        assert battle.get_selectable_moves(user) == ([], True)
+    assert status.encore_move is user.moves[0]

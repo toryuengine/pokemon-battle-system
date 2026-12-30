@@ -857,10 +857,11 @@ class Battle:
             return status.rampage_move
 
         # アンコールで固定されていれば、その技しか選べない（PPが尽きるか技構成から消えたらアンコールが解ける）
+        # その技が かなしばり・ちょうはつ・いちゃもんで使えない間は、わるあがきになる（アンコールは解けない）
         encore_move = status.encore_move
         if encore_move is not None:
             if encore_move.current_pp > 0 and any(move is encore_move for move in attacker.moves):
-                return encore_move
+                return encore_move if self.is_move_selectable(attacker, encore_move) else Struggle()
             status.encore_move = None
             status.encore_turns_remaining = 0
 
@@ -901,7 +902,9 @@ class Battle:
             return [status.rampage_move], True
         encore_move = status.encore_move
         if encore_move is not None and encore_move.current_pp > 0 and any(move is encore_move for move in pokemon.moves):
-            return [encore_move], True
+            if self.is_move_selectable(pokemon, encore_move):
+                return [encore_move], True
+            return [], True
         locked_move = status.choice_locked_move
         if locked_move is not None and pokemon.held_item.locks_move and any(move is locked_move for move in pokemon.moves):
             if locked_move.current_pp > 0 and self.is_move_selectable(pokemon, locked_move):
@@ -1083,6 +1086,8 @@ class Battle:
         if move.id not in PROTECT_FAMILY_MOVE_IDS:
             attacker.current_status.protect_stall_counter = 0
 
+        # ねごとの判定用に、この技を出す前からこだわり系の持ち物で固定されていたかを残しておく
+        was_choice_locked = attacker.held_item.locks_move and attacker.current_status.choice_locked_move is not None
         # こだわり系の持ち物を持っていれば、最初に出した技に固定される（わるあがき等、技構成に無い技は対象外）
         if attacker.held_item.locks_move and any(m is move for m in attacker.moves):
             attacker.current_status.choice_locked_move = move
@@ -1133,7 +1138,9 @@ class Battle:
 
         if move.calls_own_random_move:
             # ねごと: 自分の他の技をランダムに1つ呼び出して使う
-            result = self.perform_sleep_talk(attacker, defender, result)
+            # こだわり系の持ち物で固定された後（最初の1回は使える）・アンコール中は失敗する（第4世代仕様）
+            if not was_choice_locked and attacker.current_status.encore_move is None:
+                result = self.perform_sleep_talk(attacker, defender, result)
         elif move.is_delayed_attack:
             # みらいよち: このターンは攻撃せず、2ターン後に攻撃する
             result = self.perform_future_sight(attacker, defender, move, result)
