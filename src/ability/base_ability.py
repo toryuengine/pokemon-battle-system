@@ -38,6 +38,8 @@ class BaseAbility:
     ignores_paralysis_speed_drop = False
     # どんかん: メロメロ状態にならない
     prevents_infatuation = False
+    # リーフガード: にほんばれで状態異常を防ぐ間も、自分のねむるは使える
+    allows_rest = False
     # しめりけ: 場にいる間、だいばくはつが失敗し、ゆうばくが発動しない
     prevents_self_destruct = False
     # こんじょう: やけどによる物理技のダメージ半減を受けない

@@ -1269,3 +1269,81 @@ def test_flinched_move_is_not_revealed():
     revealed, events = act_and_observe_moves(battle, user, user.moves[0])
     assert events == [("cant_move", None)]
     assert revealed == []
+
+
+# ---- Issueに登録したバグ（59）の再現テスト ----
+
+# シンクロは、もうどくにされた場合も、相手を通常のどくにする
+def test_synchronize_passes_toxic_as_regular_poison():
+    user = make("カビゴン", ["どくどく"])
+    target = make("サーナイト", ["つるぎのまい"], ability="シンクロ")
+    battle = Battle(user, target, rng=random.Random(0))
+    assert battle.try_apply_status(target, "toxic", 1.0, source=user)
+    assert target.current_status.toxic_counter == 1
+    assert (user.current_status.status_condition, user.current_status.toxic_counter) == ("poison", 0)
+
+
+# リーフガードは、晴れていてもねむるを使える（ふみんは使えない）
+@pytest.mark.parametrize("ability, sleeps", [("リーフガード", True), ("ふみん", False)])
+def test_rest_with_leaf_guard_in_sun(ability, sleeps):
+    user = make("カビゴン", ["ねむる"], ability=ability)
+    user.current_status.current_hp = 1
+    battle = Battle(user, make("カビゴン", ["つるぎのまい"]), rng=random.Random(0))
+    battle.weather = "sun"
+    battle.use_move(user, battle.pokemon2, user.moves[0])
+    assert (user.current_status.status_condition == "sleep") is sleeps
+    assert (user.current_status.current_hp == user.status.hp) is sleeps
+
+
+# いかりのつぼは、みがわりが急所を受けたときも発動する
+@pytest.mark.parametrize("is_critical, stage", [(True, 6), (False, 0)])
+def test_anger_point_with_substitute(monkeypatch, is_critical, stage):
+    monkeypatch.setattr(battle_module, "check_hit", lambda hitrate, rng: True)
+    monkeypatch.setattr(battle_module, "roll_critical", lambda *args: is_critical)
+    user = make("カビゴン", ["じしん"])
+    target = make("カビゴン", ["つるぎのまい"], ability="いかりのつぼ")
+    target.current_status.substitute_hp = 10
+    battle = Battle(user, target, rng=random.Random(0))
+    battle.use_move(user, target, user.moves[0])
+    assert battle.stages2.atk == stage
+
+
+# ダウンロード・いかくは、相手にみがわりがいると発動せず、特性も判明しない
+@pytest.mark.parametrize("ability", ["ダウンロード", "いかく"])
+@pytest.mark.parametrize("has_substitute", [True, False])
+def test_switch_in_ability_against_substitute(ability, has_substitute):
+    user = make("ポリゴン2", ["つるぎのまい"], ability=ability)
+    target = make("カビゴン", ["つるぎのまい"])
+    target.current_status.substitute_hp = 10 if has_substitute else 0
+    battle = Battle(user, target, rng=random.Random(0))
+    battle.activate_switch_in_abilities([user])
+    changed = battle.stages1.atk + battle.stages1.spatk + abs(battle.stages2.atk)
+    assert changed == (0 if has_substitute else 1)
+    assert any(event.kind == "ability" for event in battle.events) is not has_substitute
+
+
+# もらいびは、自分がこおり状態のときは発動せず、ほのお技を受けてこおりが解ける
+def test_flash_fire_does_not_work_while_frozen(monkeypatch):
+    monkeypatch.setattr(battle_module, "check_hit", lambda hitrate, rng: True)
+    user = make("カビゴン", ["かえんほうしゃ"])
+    target = make("ウインディ", ["つるぎのまい"], ability="もらいび")
+    target.current_status.status_condition = "freeze"
+    battle = Battle(user, target, rng=random.Random(0))
+    assert not battle.use_move(user, target, user.moves[0])["blocked_by_ability"]
+    assert target.current_status.current_hp < target.status.hp
+    assert target.current_status.status_condition != "freeze"
+    assert battle.use_move(user, target, user.moves[0])["blocked_by_ability"]
+
+
+# かるわざは、持ち物を持ち直している間は元の素早さに戻る
+def test_unburden_stops_while_holding_item():
+    user = make("フワライド", ["リサイクル"], ability="かるわざ", item="オボンのみ")
+    battle = Battle(user, make("カビゴン", ["つるぎのまい"]), rng=random.Random(0))
+    speed = battle.get_effective_speed(user)
+    user.current_status.current_hp = 1
+    battle.activate_held_items(user)
+    assert user.item is None
+    assert battle.get_effective_speed(user) == speed * 2
+    battle.use_move(user, battle.pokemon2, user.moves[0])
+    assert user.item is not None
+    assert battle.get_effective_speed(user) == speed

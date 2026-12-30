@@ -4,7 +4,7 @@ from ability.base_ability import BaseAbility
 SYNCHRONIZED_CONDITIONS = {"poison", "paralysis", "burn"}
 
 
-# シンクロ: 相手にどく・まひ・やけどにされると、相手も同じ状態異常にする（もうどくはもうどくのままうつす）
+# シンクロ: 相手にどく・まひ・やけどにされると、相手も同じ状態異常にする（第4世代仕様で、もうどくにされた場合も相手は通常のどくになる）
 class Synchronize(BaseAbility):
     def __init__(self):
         super().__init__(id=49)
@@ -15,7 +15,5 @@ class Synchronize(BaseAbility):
         # 相手の場がしんぴのまもりで守られていれば、うつせない
         if battle.is_safeguarded(source):
             return
-        if condition == "poison" and pokemon.current_status.toxic_counter > 0:
-            condition = "toxic"
         if battle.try_apply_status(source, condition, 1.0):
             battle.reveal_ability(pokemon, self)
