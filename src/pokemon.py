@@ -38,7 +38,7 @@ class CurrentStatus:
     toxic_counter: int = 0
     # ひるみはそのターン限りの一時的な状態なので、行動チェック後にBattle側でリセットする
     is_flinched: bool = False
-    # はかいこうせん等を使った次のターンは反動で行動不能。行動チェック後にBattle側でリセットする
+    # はかいこうせん等を当てた次のターンは反動で行動不能。行動チェック後にBattle側でリセットする
     must_recharge: bool = False
     # ソーラービーム等、溜め中の技のインスタンス。Noneなら溜めていない。次のターンに自動でこの技を撃つ
     charging_move: Optional[BaseMove] = None

@@ -733,3 +733,47 @@ def test_weather_ability_makes_same_weather_permanent():
     battle.weather, battle.weather_turns_remaining = "sandstorm", 2
     battle.activate_switch_in_abilities([setter])
     assert (battle.weather, battle.weather_turns_remaining) == ("sandstorm", None)
+
+
+# はかいこうせん等の反動は、当たったときだけ付く（みがわりに当たった・相手を倒した場合も付く）
+@pytest.mark.parametrize("situation, recharges", [
+    ("hit", True), ("substitute", True), ("ko", True),
+    ("miss", False), ("protect", False), ("immune", False),
+])
+def test_recharge_only_after_hit(monkeypatch, situation, recharges):
+    monkeypatch.setattr(battle_module, "check_hit", lambda hitrate, rng: situation != "miss")
+    user = make("カビゴン", ["ギガインパクト"])
+    target = make("ゲンガー" if situation == "immune" else "ハガネール", ["つるぎのまい"])
+    battle = Battle(user, target, rng=random.Random(0))
+    if situation == "substitute":
+        target.current_status.substitute_hp = 10
+    elif situation == "ko":
+        target.current_status.current_hp = 1
+    elif situation == "protect":
+        target.current_status.is_protected = True
+
+    battle.use_move(user, target, user.moves[0])
+    assert user.current_status.must_recharge is recharges
+
+
+# ねごとで呼び出した場合も、反動は当たったときだけ付く
+@pytest.mark.parametrize("hits", [True, False])
+def test_recharge_after_sleep_talk(monkeypatch, hits):
+    monkeypatch.setattr(battle_module, "check_hit", lambda hitrate, rng: hits)
+    user = make("カビゴン", ["ねごと", "ギガインパクト"])
+    user.current_status.status_condition = "sleep"
+    target = make("ハガネール", ["つるぎのまい"])
+    battle = Battle(user, target, rng=random.Random(0))
+    battle.use_move(user, target, user.moves[0])
+    assert user.current_status.must_recharge is hits
+
+
+# ふいうちは、反動で動けない相手には失敗する（動ける相手が攻撃技を選んでいれば成功する）
+@pytest.mark.parametrize("must_recharge", [True, False])
+def test_sucker_punch_fails_against_recharging_target(monkeypatch, must_recharge):
+    monkeypatch.setattr(battle_module, "check_hit", lambda hitrate, rng: True)
+    user = make("アブソル", ["ふいうち"])
+    target = make("カビゴン", ["ギガインパクト"])
+    target.current_status.must_recharge = must_recharge
+    play_one_turn(Battle(user, target, rng=random.Random(0)))
+    assert (target.current_status.current_hp == target.status.hp) is must_recharge

@@ -1118,10 +1118,6 @@ class Battle:
         if self.is_fainted(defender) and self.is_move_blocked_by_protect(move, attacker):
             return result
 
-        # はかいこうせん等は命中・失敗に関わらず、使った時点で次ターンの反動硬直が確定する
-        if move.requires_recharge:
-            attacker.current_status.must_recharge = True
-
         # だいばくはつは、場にしめりけのポケモンがいると失敗する（PPは消費し、自分も瀕死にならない）
         if move.is_explosive and self.is_explosion_prevented(attacker):
             return result
@@ -1336,6 +1332,11 @@ class Battle:
 
             result["damage"] = total_damage
             result["effectiveness"] = effectiveness
+
+            # はかいこうせん等は、当たったときだけ次のターンに反動で動けなくなる（相手を倒した・みがわりに当たった場合も含む。
+            # 外れた・まもるや特性で防がれた・タイプ相性で無効だった場合は、反動が無い）
+            if move.requires_recharge and result["hit_count"] > 0:
+                attacker.current_status.must_recharge = True
 
             if endured_by_item:
                 self.consume_survival_item(defender)
@@ -2237,8 +2238,6 @@ class Battle:
             return result
 
         called_move = self.rng.choice(candidates)
-        if called_move.requires_recharge:
-            attacker.current_status.must_recharge = True
         if called_move.is_explosive and self.is_explosion_prevented(attacker):
             return result
         if called_move.user_faints_on_use:
