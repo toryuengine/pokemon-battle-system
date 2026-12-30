@@ -7,11 +7,12 @@ from agents.random_agent import RandomAgent
 from factory.battle_runner import run_factory_battle, to_visible_event
 from factory.challenge import FactoryChallenge
 from factory.generation import make_factory_pokemon
-from factory.observation import OWNER_OPPONENT, OWNER_OWN, FactoryContext
+from factory.observation import OWNER_OPPONENT, OWNER_OWN, FactoryContext, VisibleEvent
 from interface import cli
 from interface.human_agent import HumanAgent, QuitGame
 from interface.narrator import Narrator
 from interface.spectator import SpectatorAgent
+from interface.text import move_name, pokemon_name
 from readpokemondata import load_pokemon_data
 
 CONTEXT = FactoryContext(round_number=1, battle_in_round=1, win_streak=0, battle_number=1, rent_trade_count=1,
@@ -252,3 +253,17 @@ def test_narrator_handles_all_events(seed):
 
     assert lines[0].startswith("ゆけっ！")
     assert not any("？" in line for line in lines)
+
+
+# ねごと等で呼び出した技と、ちょうはつ等で出せなかった技は、画面に技の名前が出る
+def test_narrator_shows_called_and_blocked_moves():
+    narrator = Narrator()
+    narrator.narrate([VisibleEvent(1, "switch_in", OWNER_OPPONENT, 0, {"pokemon_id": 0, "reason": "lead"})])
+    name = pokemon_name(0)
+    lines = narrator.narrate([
+        VisibleEvent(1, "called_move", OWNER_OPPONENT, 0, {"move_id": 0, "is_original": True}),
+        VisibleEvent(1, "cant_move", OWNER_OPPONENT, 0, {"move_id": 0, "is_original": True}),
+        VisibleEvent(1, "cant_move", OWNER_OPPONENT, 0, {}),
+    ])
+    assert lines == [f"相手の {name} の {move_name(0)}！", f"相手の {name} は {move_name(0)}が 出せない！",
+                     f"相手の {name} は 動けない！"]

@@ -1204,3 +1204,68 @@ def test_sleep_talk_pressure(called_name, cost):
     battle.use_move(user, target, user.moves[0])
     assert user.moves[0].current_pp == user.moves[0].pp - cost
     assert user.moves[1].current_pp == user.moves[1].pp
+
+
+# ---- Issueに登録したバグ（64）の再現テスト ----
+
+# userに技を出させ、相手から見えた技（revealed_move_ids）とイベントの(kind, move_id)を返す
+def act_and_observe_moves(battle, user, move):
+    battle.record_switch_in(battle.trainer1, "lead")
+    battle.execute_move_action(user, move)
+    knowledge = OpponentKnowledge(1)
+    knowledge.update(battle)
+    kinds = ("move", "called_move", "move_result", "cant_move")
+    events = [(event.kind, event.data.get("move_id")) for event in battle.events if event.kind in kinds]
+    return knowledge.records[0].revealed_move_ids, events
+
+
+# アンコールで技が置き換わったら、選んでいた技ではなく、実際に出た技が見える
+def test_encored_move_is_revealed_instead_of_chosen_move():
+    user = make("カビゴン", ["つるぎのまい", "じしん"])
+    battle = Battle(user, make("ハガネール", ["つるぎのまい"]), rng=random.Random(0))
+    user.current_status.encore_move = user.moves[0]
+    user.current_status.encore_turns_remaining = 3
+    revealed, events = act_and_observe_moves(battle, user, user.moves[1])
+    assert revealed == [move_id_of("つるぎのまい")]
+    assert events == [("move", move_id_of("つるぎのまい")), ("move_result", None)]
+
+
+# ねごとで呼び出した技は、相手のセットの技として見える
+def test_sleep_talk_reveals_called_move():
+    user = make("カビゴン", ["ねごと", "じしん"])
+    user.current_status.status_condition = "sleep"
+    user.current_status.sleep_turns_remaining = 3
+    battle = Battle(user, make("ハガネール", ["つるぎのまい"]), rng=random.Random(0))
+    revealed, events = act_and_observe_moves(battle, user, user.moves[0])
+    assert revealed == [move_id_of("ねごと"), move_id_of("じしん")]
+    assert events == [("move", move_id_of("ねごと")), ("called_move", move_id_of("じしん")), ("move_result", None)]
+
+
+# まねっこで出した技は経過には出るが、相手のセットの技としては見えない
+def test_copycat_move_is_recorded_but_not_revealed():
+    user = make("バリヤード", ["まねっこ"])
+    battle = Battle(user, make("ハガネール", ["つるぎのまい"]), rng=random.Random(0))
+    battle.last_used_move_id = move_id_of("じしん")
+    revealed, events = act_and_observe_moves(battle, user, user.moves[0])
+    assert revealed == [move_id_of("まねっこ")]
+    assert events == [("move", move_id_of("まねっこ")), ("called_move", move_id_of("じしん")), ("move_result", None)]
+
+
+# 選んだ後にちょうはつされて出せなかった技は、「出した」ではなく「出せなかった」と記録し、名前は見える
+def test_taunted_move_is_recorded_as_not_used():
+    user = make("カビゴン", ["つるぎのまい", "じしん"])
+    battle = Battle(user, make("ハガネール", ["つるぎのまい"]), rng=random.Random(0))
+    user.current_status.taunt_turns_remaining = 3
+    revealed, events = act_and_observe_moves(battle, user, user.moves[0])
+    assert events == [("cant_move", move_id_of("つるぎのまい"))]
+    assert revealed == [move_id_of("つるぎのまい")]
+
+
+# ひるみ等で動けなかったときは、選んでいた技は見えない
+def test_flinched_move_is_not_revealed():
+    user = make("カビゴン", ["つるぎのまい", "じしん"])
+    battle = Battle(user, make("ハガネール", ["つるぎのまい"]), rng=random.Random(0))
+    user.current_status.is_flinched = True
+    revealed, events = act_and_observe_moves(battle, user, user.moves[0])
+    assert events == [("cant_move", None)]
+    assert revealed == []

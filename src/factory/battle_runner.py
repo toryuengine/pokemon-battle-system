@@ -70,10 +70,13 @@ class OpponentKnowledge:
                 continue
             if event.kind == "switch_in":
                 self.records.setdefault(event.data["party_index"], _OpponentRecord([]))
-            elif event.kind == "move":
+            elif event.kind in ("move", "called_move", "cant_move"):
+                # ひるみ等で動けなかったときは、どの技を選んでいたかは分からない
+                if "move_id" not in event.data:
+                    continue
                 move_id = event.data["move_id"]
                 record = self.records[event.data["party_index"]]
-                # わるあがき・ものまねで写した技・まねっこで出した溜め技の2ターン目は、セットの技ではないので数えない
+                # わるあがき・ものまねで写した技・まねっこで出した技は、セットの技ではないので数えない
                 if event.data["is_original"] and move_id not in record.revealed_move_ids:
                     record.revealed_move_ids.append(move_id)
             elif event.kind == "item":

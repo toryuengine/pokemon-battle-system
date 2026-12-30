@@ -380,11 +380,7 @@ class Battle:
         if self.can_act(pokemon, move):
             # こんらんの自傷等、行動できるかの判定で起きた変化を、技より前のイベントとして記録する
             self.record_state_changes()
-            self.record_event("move", side, {"party_index": party_index, "move_id": move.id,
-                                              "is_original": self.is_original_move(pokemon, move)})
-            result = self.use_move(pokemon, self.get_opponent(pokemon), move)
-            self.record_state_changes()
-            self.record_event("move_result", side, dict(result))
+            self.use_move(pokemon, self.get_opponent(pokemon), move)
         else:
             # げきりん・あばれるの固定中に行動できなければ、こんらんせずに固定が解ける
             self.end_rampage(pokemon)
@@ -1087,8 +1083,14 @@ class Battle:
             if encore_move is not None and encore_move.current_pp > 0:
                 move = encore_move
             # 使えなくなった技は失敗する（PPは減らない）
+            # 本編では「ちょうはつされて〇〇が出せない」のように技の名前が出るので、出せなかった技も記録する
             if not self.is_move_selectable(attacker, move):
+                self.record_move_event("cant_move", attacker, move)
                 return result
+
+        # 実際に出す技が決まった所で記録する（アンコールされていれば、選んだ技ではなく固定された技になる）
+        side, _ = self.locate(attacker)
+        self.record_move_event("move", attacker, move)
 
         # メトロノーム用に、同じ技を連続で使ったターン数を数える（溜め技の溜めターン・攻撃ターンもそれぞれ1ターンとして数える）
         if attacker.current_status.last_move_used_id == move.id:
@@ -1115,6 +1117,8 @@ class Battle:
         result = self._execute_move(attacker, defender, move, result, was_choice_locked=was_choice_locked)
         # まねっこが参照するのは「前に使われた技」なので、技の処理が終わってから記録する
         self.last_used_move_id = move.id
+        self.record_state_changes()
+        self.record_event("move_result", side, dict(result))
         return result
 
     # use_moveのうち、PPの消費・溜めターン・自分が瀕死になる処理・技の固定と、技の本体の処理
@@ -1546,6 +1550,12 @@ class Battle:
         if self.record_events:
             self.events.append(BattleEvent(self.turn, kind, side, data if data is not None else {}))
 
+    # pokemonが出した技・呼び出した技・出せなかった技（kindで区別する）を、元の技構成の技かどうかを付けて記録する
+    def record_move_event(self, kind: str, pokemon: Pokemon, move: BaseMove):
+        side, party_index = self.locate(pokemon)
+        self.record_event(kind, side, {"party_index": party_index, "move_id": move.id,
+                                       "is_original": self.is_original_move(pokemon, move)})
+
     # trainerの場に今出ている個体が出てきたことを記録する
     def record_switch_in(self, trainer: Trainer, reason: str):
         pokemon = trainer.active
@@ -1911,6 +1921,7 @@ class Battle:
             return result
 
         called_move = create_move(move_id)
+        self.record_move_event("called_move", attacker, called_move)
         self.consume_pressure_pp_for_called_move(attacker, defender, copycat_move, called_move)
         # きりふだの威力・おんねんのように技の残りPPを使う処理は、まねっこのPPで行う
         called_move.current_pp = copycat_move.current_pp
@@ -2330,6 +2341,7 @@ class Battle:
             return result
 
         called_move = self.rng.choice(candidates)
+        self.record_move_event("called_move", attacker, called_move)
         attacker.current_status.last_move_used_type = called_move.type
         self.consume_pressure_pp_for_called_move(attacker, defender, sleep_talk_move, called_move)
         if called_move.is_explosive and self.is_explosion_prevented(attacker):
