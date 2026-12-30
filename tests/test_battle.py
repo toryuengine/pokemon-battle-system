@@ -1419,3 +1419,21 @@ def test_counter_returns_last_hit_of_multi_hit_move(monkeypatch):
     battle = Battle(user, attacker, rng=random.Random(0))
     battle.use_move(attacker, user, attacker.moves[0])
     assert user.moves[0].get_fixed_damage(battle, user, attacker) == 20
+
+
+# もらいびの1.5倍は、実数値ではなくダメージ式の途中（＋2の前）に掛かる
+def test_flash_fire_boost_is_applied_in_damage_formula():
+    user = make("カビゴン", ["かえんほうしゃ"], ability="もらいび", level=100)
+    target = make("カビゴン", ["つるぎのまい"], level=100)
+    move = user.moves[0]
+    # 乱数を最大（100%）に固定し、式を手で計算した値と比べる（タイプ一致・相性の補正は無い）
+    rng = random.Random(0)
+    rng.randint = lambda low, high: high
+    # 切り捨ての位置の違いは特攻によっては現れないので、いくつもの特攻で確かめる
+    for spatk in range(100, 140):
+        user.status.spatk = spatk
+        base = (2 * 100 // 5 + 2) * move.power * spatk // 50 // target.status.spdef
+        for is_active, expected in ((False, base + 2), (True, int(base * 1.5) + 2)):
+            user.ability.is_active = is_active
+            damage = calculate_damage(user, target, move, attacker_ability=user.ability, is_critical=False, rng=rng)
+            assert damage == expected

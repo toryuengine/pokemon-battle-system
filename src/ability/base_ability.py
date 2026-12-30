@@ -139,6 +139,10 @@ class BaseAbility:
     def get_attack_stat_multiplier(self, attacker, move) -> float:
         return 1.0
 
+    # ダメージ式の途中（やけど・壁・天候と同じMod1。＋2の前）に掛かる倍率（もらいび）
+    def get_mod1_multiplier(self, attacker, move) -> float:
+        return 1.0
+
     # 防御・特防の実数値に掛かる倍率（技を受ける側）
     def get_defense_stat_multiplier(self, defender, move) -> float:
         return 1.0
