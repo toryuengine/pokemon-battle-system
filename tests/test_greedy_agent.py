@@ -56,7 +56,7 @@ def choose(observation):
 @pytest.mark.parametrize("opponent, moves, expected", [
     ("ギャラドス", ["のしかかり", "10まんボルト", "じしん"], 1),  # 4倍弱点
     ("ゲンガー", ["ギガインパクト", "かみくだく", "じしん"], 1),  # ゴーストにノーマル、ふゆうにじめんは効かない
-    ("カビゴン", ["つるぎのまい", "おどろかす", "まもる"], 1),  # 弱くても攻撃技を選ぶ
+    ("カビゴン", ["つるぎのまい", "はたきおとす", "まもる"], 1),  # 弱くても攻撃技を選ぶ
     ("カビゴン", ["はかいこうせん", "のしかかり"], 1),  # 反動で動けないターンも数える
 ])
 def test_chooses_largest_damage(opponent, moves, expected):
@@ -65,7 +65,7 @@ def test_chooses_largest_damage(opponent, moves, expected):
 
 # 倒しきれるなら、威力よりも命中率の高い技を選ぶ
 def test_prefers_accurate_move_when_both_knock_out():
-    observation = observe(["カビゴン"], "カビゴン", ["ばくれつパンチ", "おどろかす"])
+    observation = observe(["カビゴン"], "カビゴン", ["ばくれつパンチ", "かみくだく"])
     # 2回に1回しか当たらなくても、残りHPが多ければばくれつパンチ
     assert choose(observation) == 0
     foe = dataclasses.replace(observation.opponent_seen[0], hp_ratio=2 / 48)

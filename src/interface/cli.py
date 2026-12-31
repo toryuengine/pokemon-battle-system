@@ -2,7 +2,7 @@
 
     cd src
     python main.py                                                     人間が遊ぶ（下のplayと同じ。main.py）
-    python -m interface.cli play  [--seed N] [--advisor random]       人間が遊ぶ（advisorを付けるとAIの助言を表示）
+    python -m interface.cli play  [--seed N] [--advisor greedy]       人間が遊ぶ（advisorを付けるとAIの助言を表示）
     python -m interface.cli watch [--agent random] [--seed N] [--pause]  AIの挑戦を表示しながら見る
     python -m interface.cli auto  [--agent random] [--challenges N] [--seed N]  AIに表示なしで多数回挑戦させて成績を出す
 

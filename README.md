@@ -224,7 +224,7 @@ python -m pytest -q
 - [ ] 人間のプレイ記録（観測と選んだ行動）を保存する（模倣学習のデータにするため）
 
 ### その後
-- [ ] フェーズ3：AI手法（ベースライン→セット推測→レンタル評価→探索→学習。`CLAUDE.md`の6節）
+- [ ] フェーズ3：AI手法（ベースライン（済み。2026-12-31）→セット推測→レンタル評価→探索→学習。`CLAUDE.md`の6節）
 - [x] ネジキのセット逆転バグの再現オプション（`--nejiki-bug`）
 - [x] 相手トレーナーの思考を本編に合わせる（交代の判断・無駄な技を避ける判定・ダメージの比較・技ごとの細かい判断。2026-12-31。`docs/factory-internals.md`）
 
@@ -357,6 +357,8 @@ python -m pytest -q
   - どの観測にも`FactoryContext`（周・周の何戦目か・連勝数・何戦目か・レンタル＋交換の累計回数・ネジキ戦か）が付く
   - 対戦の経過: ターンの観測の`new_events`に、前回の観測から今までに起きた**見える出来事**（`VisibleEvent`）が入る。`Battle.events`から、相手のセットの番号・相手に与えたダメージの実数を除き、相手のHPは割合（48段階）にしたもの。対戦が終わると、Agentの`on_battle_end`（判断はしない。デフォルトは何もしない）に最後のターンの経過と勝敗が渡る
 - **ランダムAgent**（`agents/random_agent.py`）: すべてランダムに選ぶ。`switch_chance`を渡すと交代を選ぶ確率を決められる（省略すると技と交代を区別せず一様に選ぶ）
+- **貪欲法のAgent**（`agents/greedy_agent.py`。名前は`greedy`）: 観測から見積もった、1ターンあたりのダメージがいちばん大きい技を選ぶ。倒れた後の交代先も同じ見積もりで選び、レンタル・並び順・交換はランダム。平均連勝数は約6（`random-noswitch`は約1）。考え方・仮定・結果・限界は`docs/ai-greedy.md`
+  - 見積もり（`agents/assumed_battle.py`）は、相手の見えない部分を仮定で埋めた「仮の対戦」を観測から組み立て、対戦エンジンの計算を使う
 - **評価**（`experiments/evaluate.py`）: `cd src; python -m experiments.evaluate --agent random --challenges 1000 --seed 0`で、平均連勝数・周ごとのクリア率・ネジキ戦の勝率と、シード・回数・コミットを出す。ファクトリー側とAgent側には別々の乱数を渡し、ファクトリー側はシードと挑戦の番号だけで決まる
   - `--max-battles`で打ち切った周は、クリア率に数えない。打ち切りより前に負けた挑戦は数えるので、周のクリア率を比べるときは7の倍数で打ち切る
   - Agentは`agents/registry.py`に名前で登録し、評価・CLIの両方から同じ名前で選ぶ。見える出来事を観測に足したため、変更前より1割強遅くなった（成績は同じ）
@@ -367,12 +369,12 @@ python -m pytest -q
 ```
 cd src
 python main.py                                                          # 人間が遊ぶ（下のplayと同じ。引数も同じものが使える）
-python -m interface.cli play  [--seed N] [--advisor random]            # 人間が遊ぶ
-python -m interface.cli watch [--agent random] [--seed N] [--pause]     # AIの挑戦を見る
-python -m interface.cli auto  [--agent random] [--challenges N] [--seed N]  # 自動プレイ（experiments.evaluateと同じ）
+python -m interface.cli play  [--seed N] [--advisor greedy]            # 人間が遊ぶ
+python -m interface.cli watch [--agent greedy] [--seed N] [--pause]     # AIの挑戦を見る
+python -m interface.cli auto  [--agent greedy] [--challenges N] [--seed N]  # 自動プレイ（experiments.evaluateと同じ）
 ```
 - **人間が遊ぶ**（`interface/human_agent.py`の`HumanAgent`）: レンタル候補・自分の手持ちはセット（持ち物・特性・性格・個体値・実数値・技）を全部見せ、番号で選ぶ。対戦中は観測の`new_events`をメッセージにして見せ（`interface/narrator.py`）、場・両者の場の個体・控えの状態と、選べる行動を並べる。相手については観測にある情報（見えた技・判明した特性と持ち物・HPの割合等）だけを見せる。特性・持ち物が発動したときは`［カビゴン の たべのこし］`のように経過に出す。交換の時は相手の種族だけ。`q`でやめる、`d`で自分の手持ちの詳細。入力・出力は関数で差し替えられる
-  - `--advisor`を付けると、判断のたびに、そのAgentが同じ観測から選んだものを「助言」として見せる（選ぶのは人間）
+  - `--advisor`を付けると、判断のたびに、そのAgentが同じ観測から選んだものを「助言」として見せる（選ぶのは人間）。`greedy`なら、技を選ぶときに根拠（技ごとのダメージの見積もり）も出す（`FactoryAgent.explain_action`）
   - `--seed`を省くと毎回違う挑戦になる。使ったシードは最初に表示するので、同じシード・同じ入力なら同じ挑戦をやり直せる
 - **ネジキのバグの再現**: `--nejiki-bug`を付けると（どの進め方でも、`experiments.evaluate`でも使える）、プラチナの一部の版と同じく、21戦目のネジキが49戦目用のセット（伝説を含む）を使う。個体値は12のまま。付けなければHGSSと同じ（バグなし）
 - **観戦**（`interface/spectator.py`の`SpectatorAgent`）: AIの判断をそのまま使い、経過と選んだ行動を表示する。観測も選ぶ行動も変えないので、同じシードなら自動プレイと同じ挑戦になる（テストで確かめている）。`--pause`で1ターンごとにEnterを待つ
