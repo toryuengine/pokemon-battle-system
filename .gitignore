@@ -17,3 +17,6 @@ delete/
 # OS files
 Thumbs.db
 .DS_Store
+
+# 遊んでいる挑戦を中断したときのセーブ
+save/

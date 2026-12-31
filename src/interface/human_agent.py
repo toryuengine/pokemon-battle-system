@@ -17,12 +17,21 @@ from interface.narrator import Narrator
 from interface.text import action_text, battle_state, context_text, hint_text, pokemon_detail, pokemon_name
 
 QUIT_COMMANDS = ("q", "quit", "exit")
+PAUSE_COMMANDS = ("s", "save")
 HELP_TEXT = "（q: やめる  d: 自分の手持ちの詳細）"
 
 
 # 入力で「やめる」が選ばれたとき。挑戦の途中で抜けるために投げる
 class QuitGame(Exception):
     pass
+
+
+# 入力で「やすむ」が選ばれたとき。対戦の合間（レンタル・並び順を決めるとき）にだけ選べる
+# before_rentalがTrueなら、レンタルを選ぶ前に中断した
+class PauseGame(Exception):
+    def __init__(self, before_rental: bool):
+        super().__init__()
+        self.before_rental = before_rental
 
 
 def _parse_numbers(text: str) -> Optional[List[int]]:
@@ -34,11 +43,14 @@ def _parse_numbers(text: str) -> Optional[List[int]]:
 
 class HumanAgent(FactoryAgent):
     def __init__(self, input_fn: Callable[[str], str] = input, output_fn: Callable[[str], None] = print,
-                 advisor: Optional[FactoryAgent] = None, advisor_name: str = "AI"):
+                 advisor: Optional[FactoryAgent] = None, advisor_name: str = "AI",
+                 can_pause: bool = False):
         self.input_fn = input_fn
         self.output_fn = output_fn
         self.advisor = advisor
         self.advisor_name = advisor_name
+        # 「やすむ」を選べるようにするか（PauseGame を受け取って保存する呼び出し側だけがTrueにする）
+        self.can_pause = can_pause
         self.narrator = Narrator()
         # 対戦中に「d」で見せる自分の手持ち（直近の観測のもの）
         self._last_team = ()
@@ -60,6 +72,15 @@ class HumanAgent(FactoryAgent):
                 continue
             return text
 
+    # 対戦の合間の入力。「やすむ」も選べる
+    def _ask_between_battles(self, prompt: str, before_rental: bool) -> str:
+        if not self.can_pause:
+            return self._ask(f"{prompt} > ")
+        text = self._ask(f"{prompt}（s: やすむ） > ")
+        if text.lower() in PAUSE_COMMANDS:
+            raise PauseGame(before_rental)
+        return text
+
     def _advise(self, text: str):
         self.show(f"  助言（{self.advisor_name}）: {text}")
 
@@ -75,7 +96,8 @@ class HumanAgent(FactoryAgent):
             self._advise(" ".join(str(index + 1) for index in advice))
         count = len(observation.candidates)
         while True:
-            numbers = _parse_numbers(self._ask(f"借りる{rules.TEAM_SIZE}体を、先発から順に番号で（例: 1 3 5） > "))
+            numbers = _parse_numbers(self._ask_between_battles(
+                f"借りる{rules.TEAM_SIZE}体を、先発から順に番号で（例: 1 3 5）", before_rental=True))
             if numbers and len(numbers) == rules.TEAM_SIZE and len(set(numbers)) == rules.TEAM_SIZE \
                     and all(1 <= number <= count for number in numbers):
                 self._last_team = tuple(observation.candidates[number - 1] for number in numbers)
@@ -94,7 +116,8 @@ class HumanAgent(FactoryAgent):
             self._advise(" ".join(str(index + 1) for index in advice))
         size = len(observation.team)
         while True:
-            text = self._ask(f"並び順を番号で（例: 2 1 3。空ならこのまま）{HELP_TEXT} > ")
+            text = self._ask_between_battles(f"並び順を番号で（例: 2 1 3。空ならこのまま）{HELP_TEXT}",
+                                             before_rental=False)
             if not text:
                 return list(range(size))
             numbers = _parse_numbers(text)

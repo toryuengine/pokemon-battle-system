@@ -1,6 +1,8 @@
 """ユーザーが触る部分（src/interface/）と、そのために足した観測（見える出来事）・進行（play_next）のテスト。"""
+import io
 import os
 import random
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -323,16 +325,19 @@ def test_play_can_be_stopped(error):
 
 
 # python main.py は、何も指定しなければファクトリーを遊ぶ画面になり、cli と同じ引数も使える
-def test_main_script_starts_play():
+def test_main_script_starts_play(monkeypatch, capsys):
     script = Path(__file__).resolve().parent.parent / "src" / "main.py"
 
     def run(*arguments):
         return subprocess.run([sys.executable, str(script), *arguments], input="q\n", capture_output=True, text=True,
                               encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "utf-8"}, timeout=60)
 
-    result = run()
-    assert result.returncode == 0, result.stderr
-    assert "=== レンタル" in result.stdout and "やめました" in result.stdout
+    # 引数なしの方は、遊んでいる人のセーブを触らないように（conftest.py の差し替えが効くように）、同じプロセスで動かす
+    monkeypatch.setattr(sys, "argv", [str(script)])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("q\n"))
+    runpy.run_path(str(script), run_name="__main__")
+    output = capsys.readouterr().out
+    assert "=== レンタル" in output and "やめました" in output
     result = run("watch", "--seed", "1", "--max-battles", "1")
     assert result.returncode == 0, result.stderr
     assert "観戦: agent=random seed=1" in result.stdout

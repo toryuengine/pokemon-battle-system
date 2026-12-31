@@ -7,17 +7,21 @@
     python -m interface.cli auto  [--agent random] [--challenges N] [--seed N]  AIに表示なしで多数回挑戦させて成績を出す
 
 auto は experiments/evaluate.py と同じ処理（学習・比較用の自動プレイ）。
+play では、対戦の合間に s で中断でき（「やすむ」）、次に play を始めると続きから遊べる（interface/save_file.py）。
 --seed を省くと毎回違う挑戦になる（使ったシードは最初に表示するので、同じ挑戦をやり直せる）。
 """
 import argparse
 import random
+from pathlib import Path
 from typing import Callable, Optional, Sequence
 
 from agents.base import FactoryAgent
 from agents.registry import AGENTS, make_agent
 from factory import rules
 from factory.challenge import BattleRecord, FactoryChallenge
-from interface.human_agent import HumanAgent, QuitGame
+from interface import save_file
+from interface.human_agent import QUIT_COMMANDS, HumanAgent, PauseGame, QuitGame
+from interface.save_file import SaveError, read_save, restore_rng, restore_state, take_snapshot, write_save
 from interface.spectator import SpectatorAgent
 
 
@@ -36,11 +40,15 @@ def battle_summary(record: BattleRecord, challenge: FactoryChallenge) -> list:
 
 
 # 負けるまで1戦ずつ進め、結果を出す。max_battlesで打ち切れる。最後の戦の記録を返す（1戦もしなければNone）
+# before_battleを渡すと、1戦ごとに、レンタル・並び順より前に呼ぶ
 def run_challenge(challenge: FactoryChallenge, output_fn: Callable[[str], None],
-                  max_battles: Optional[int] = None) -> Optional[BattleRecord]:
+                  max_battles: Optional[int] = None,
+                  before_battle: Optional[Callable[[], None]] = None) -> Optional[BattleRecord]:
     record = None
     played = 0
     while max_battles is None or played < max_battles:
+        if before_battle is not None:
+            before_battle()
         record = challenge.play_next(
             on_battle_end=lambda result: [output_fn(line) for line in battle_summary(result, challenge)])
         played += 1
@@ -58,19 +66,66 @@ def _make_opponent(name: Optional[str], seed: int) -> Optional[FactoryAgent]:
     return make_agent(name, random.Random(f"opponent-{seed}")) if name else None
 
 
+# 中断した挑戦があれば、続きから始めるかを聞く。続きから始めるならその中身、新しく始めるならNoneを返す
+# どちらを選んでも、セーブは消す（続きを何度もやり直せないように。本編と同じ）
+def _ask_resume(save_path: Path, input_fn, output_fn) -> Optional[dict]:
+    snapshot = read_save(save_path)
+    if snapshot is None:
+        return None
+    state = snapshot["state"]
+    output_fn(f"中断した挑戦があります（連勝 {state['win_streak']}・BP {state['bp']}）")
+    while True:
+        answer = input_fn("y: 続きから  n: 中断した挑戦を消して新しく始める  q: やめる > ").strip().lower()
+        if answer in QUIT_COMMANDS:
+            raise QuitGame()
+        if answer in ("y", "n"):
+            save_path.unlink()
+            return snapshot if answer == "y" else None
+
+
+# save_pathは「やすむ」のセーブファイル（省くと save/play.json）。続きから始めるときは、乱数・ネジキのバグ・相手の Agent は
+# 中断したときのものを使い、seed・nejiki_bug・opponent_name は使わない
 def play(seed: Optional[int], advisor_name: Optional[str], input_fn=input, output_fn=print,
-         nejiki_bug: bool = False, opponent_name: Optional[str] = None):
+         nejiki_bug: bool = False, opponent_name: Optional[str] = None, save_path: Optional[Path] = None):
+    save_path = save_path if save_path is not None else save_file.SAVE_PATH
+    try:
+        snapshot = _ask_resume(save_path, input_fn, output_fn)
+    except SaveError as error:
+        output_fn(f"中断した挑戦のセーブ {save_path} を読めません: {error}")
+        output_fn("新しく始めるには、このファイルを別の場所に移すか、消してください")
+        return
+    except (QuitGame, EOFError, KeyboardInterrupt):
+        output_fn("やめました（中断した挑戦は残っています）")
+        return
+
     seed = _seed(seed)
-    output_fn(f"バトルファクトリー（シングル・オープンレベル）  seed={seed}")
+    if snapshot is None:
+        output_fn(f"バトルファクトリー（シングル・オープンレベル）  seed={seed}")
+        rng, state = random.Random(seed), None
+    else:
+        output_fn("バトルファクトリー（シングル・オープンレベル）  続きから")
+        rng, state = restore_rng(snapshot), restore_state(snapshot)
+        nejiki_bug, opponent_name = snapshot["nejiki_bug"], snapshot["opponent"]
     advisor = make_agent(advisor_name, random.Random(f"advisor-{seed}")) if advisor_name else None
-    agent = HumanAgent(input_fn, output_fn, advisor=advisor, advisor_name=advisor_name or "AI")
-    challenge = FactoryChallenge(agent, random.Random(seed), nejiki_bug=nejiki_bug,
+    agent = HumanAgent(input_fn, output_fn, advisor=advisor, advisor_name=advisor_name or "AI", can_pause=True)
+    challenge = FactoryChallenge(agent, rng, state, nejiki_bug=nejiki_bug,
                                  opponent_agent=_make_opponent(opponent_name, seed))
+    # 今の戦に入る前（レンタルの前）の状態。レンタルの途中で中断したら、候補を作る前に戻して保存する
+    before_battle = {}
+
+    def remember():
+        before_battle["snapshot"] = take_snapshot(challenge, opponent_name)
+
     try:
         while True:
-            run_challenge(challenge, output_fn)
+            run_challenge(challenge, output_fn, before_battle=remember)
             if input_fn("もう一度挑戦しますか？ (y/N) > ").strip().lower() != "y":
                 break
+    except PauseGame as pause:
+        write_save(before_battle["snapshot"] if pause.before_rental else take_snapshot(challenge, opponent_name),
+                   save_path)
+        output_fn(f"中断しました（連勝 {challenge.state.win_streak}・BP {challenge.state.bp}）。"
+                  "次に play を始めると、続きから遊べます")
     except (QuitGame, EOFError, KeyboardInterrupt) as reason:
         # Ctrl-C・入力の終わりは、入力待ちの行の途中で抜けるので、先に改行する
         if not isinstance(reason, QuitGame):
@@ -104,6 +159,7 @@ def main(arguments: Optional[Sequence[str]] = None):
     play_parser = sub.add_parser("play", help="人間が遊ぶ")
     play_parser.add_argument("--seed", type=int, default=None)
     play_parser.add_argument("--advisor", choices=sorted(AGENTS), default=None, help="助言を表示する Agent")
+    play_parser.add_argument("--save-file", type=Path, default=None, help="「やすむ」で保存するファイル（省くと save/play.json）")
 
     watch_parser = sub.add_parser("watch", help="AIの挑戦を表示しながら見る")
     watch_parser.add_argument("--agent", choices=sorted(AGENTS), default="random")
@@ -123,7 +179,8 @@ def main(arguments: Optional[Sequence[str]] = None):
 
     args = parser.parse_args(arguments)
     if args.mode == "play":
-        play(args.seed, args.advisor, nejiki_bug=args.nejiki_bug, opponent_name=args.opponent)
+        play(args.seed, args.advisor, nejiki_bug=args.nejiki_bug, opponent_name=args.opponent,
+             save_path=args.save_file)
     elif args.mode == "watch":
         watch(args.agent, args.seed, args.max_battles, args.pause, nejiki_bug=args.nejiki_bug,
               opponent_name=args.opponent)
