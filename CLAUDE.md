@@ -183,3 +183,5 @@ python main.py                    # ファクトリーを遊ぶ（python -m inte
 python -m interface.cli watch     # AIの挑戦を見る（auto もある。README の「CLIについて」）
 ```
 （`src/` をカレントにして実行する前提の import になっている）
+
+テストはリポジトリの一番上で `python -m pytest -q`。PR と main への push では GitHub Actions でも動くので、PR はテストが通ってからマージする。

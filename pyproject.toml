@@ -1,0 +1,16 @@
+# 動かすのに要る Python のバージョンと、開発用の依存をまとめる。
+# このリポジトリはパッケージとして配布しない（src/ をカレントにして実行する）ので、ビルドの設定は無い
+[project]
+name = "pokemon-battle-system"
+version = "0.1.0"
+description = "第4世代バトルファクトリーのシミュレーター兼AI攻略環境"
+requires-python = ">=3.11"
+# 遊ぶ・評価するのに要る外部ライブラリは無い（標準ライブラリだけで動く）
+dependencies = []
+
+# 開発用：pip install --group dev（pip 25.1 以降）
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
