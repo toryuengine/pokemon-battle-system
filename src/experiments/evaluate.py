@@ -27,6 +27,7 @@ class EvaluationSummary:
     seed: int
     challenges: int
     commit: str
+    nejiki_bug: bool = False
     win_streaks: List[int] = field(default_factory=list)
     # 周の番号 → (その周に挑んだ回数, クリアした回数)。max_battlesで途中で打ち切った周は、どちらになるか分からないので数えない
     round_attempts: Dict[int, List[int]] = field(default_factory=dict)
@@ -65,7 +66,8 @@ class EvaluationSummary:
 
     def format(self) -> str:
         lines = [
-            f"agent={self.agent} seed={self.seed} challenges={self.challenges} commit={self.commit}",
+            f"agent={self.agent} seed={self.seed} challenges={self.challenges} commit={self.commit}"
+            + ("  ネジキのバグを再現" if self.nejiki_bug else ""),
             f"平均連勝数: {self.mean_win_streak:.3f}（最大 {max(self.win_streaks)}）",
             f"対戦数: {self.battles}（引き分け {self.draws}・ターン上限 {self.timeouts}）  時間: {self.elapsed_seconds:.1f}秒",
         ]
@@ -89,19 +91,26 @@ def current_commit() -> str:
 
 
 # agent_nameの Agent に challenges 回挑戦させる。max_battlesを渡すと、1回の挑戦をその戦数で打ち切る
-def evaluate(agent_name: str, challenges: int, seed: int, max_battles: Optional[int] = None) -> EvaluationSummary:
+def evaluate(agent_name: str, challenges: int, seed: int, max_battles: Optional[int] = None,
+             nejiki_bug: bool = False) -> EvaluationSummary:
     if challenges < 1 or (max_battles is not None and max_battles < 1):
         raise ValueError(f"challenges and max_battles must be 1 or more: {challenges}, {max_battles}")
     make_agent = AGENTS[agent_name]
-    summary = EvaluationSummary(agent_name, seed, challenges, current_commit())
+    summary = EvaluationSummary(agent_name, seed, challenges, current_commit(), nejiki_bug)
     start = time.perf_counter()
     for index in range(challenges):
         factory_rng = random.Random(seed * SEED_STRIDE + index)
         agent_rng = random.Random(f"agent-{seed}-{index}")
-        challenge = FactoryChallenge(make_agent(agent_rng), factory_rng)
+        challenge = FactoryChallenge(make_agent(agent_rng), factory_rng, nejiki_bug=nejiki_bug)
         summary.add(challenge.play_challenge(max_battles=max_battles))
     summary.elapsed_seconds = time.perf_counter() - start
     return summary
+
+
+# --nejiki-bug を足す（CLIの各モードでも使う）
+def add_nejiki_bug_argument(parser: argparse.ArgumentParser):
+    parser.add_argument("--nejiki-bug", action="store_true",
+                        help="21戦目のネジキが49戦目用のセットを使う、プラチナの一部の版のバグを再現する")
 
 
 # コマンドラインの引数用。1以上の整数だけを受け付ける
@@ -118,8 +127,9 @@ def main():
     parser.add_argument("--challenges", type=positive_int, default=1000)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--max-battles", type=positive_int, default=None, help="1回の挑戦を打ち切る戦数")
+    add_nejiki_bug_argument(parser)
     args = parser.parse_args()
-    print(evaluate(args.agent, args.challenges, args.seed, args.max_battles).format())
+    print(evaluate(args.agent, args.challenges, args.seed, args.max_battles, args.nejiki_bug).format())
 
 
 if __name__ == "__main__":

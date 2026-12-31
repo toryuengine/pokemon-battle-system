@@ -198,6 +198,37 @@ def test_nejiki_teams(seed):
     assert_clauses(gold)
 
 
+# プラチナの一部の版のバグ：21戦目だけ、セットが49戦目用のプールになる。個体値は変わらない
+def test_nejiki_bug():
+    def sets_of(trainer, nejiki_bug):
+        sets, ivs = set(), set()
+        for seed in range(200):
+            team = generate_opponent_team(trainer, player_team_for_test(), random.Random(seed), nejiki_bug)
+            sets |= {(pokemon.pokemon_id, pokemon.indivisual_id) for pokemon in team}
+            ivs |= {pokemon.iv for pokemon in team}
+        return sets, ivs
+
+    silver, gold = set(load_nejiki_pool("silver")), set(load_nejiki_pool("gold"))
+    assert not silver & gold
+    sets, ivs = sets_of("silver", False)
+    assert sets <= silver and ivs == {12}
+    sets, ivs = sets_of("silver", True)
+    assert sets <= gold and ivs == {12}
+    assert sets_of("gold", True) == sets_of("gold", False)
+    # ネジキ以外の相手は変わらない
+    assert sets_of(150, True) == sets_of(150, False)
+
+
+# 挑戦にオプションを渡すと、21戦目の相手だけが変わる
+@pytest.mark.parametrize("nejiki_bug, kind", [(False, "silver"), (True, "gold")])
+def test_challenge_nejiki_bug_option(monkeypatch, nejiki_bug, kind):
+    opponents = rig_battles(monkeypatch)
+    FactoryChallenge(ScriptedAgent(), random.Random(0), nejiki_bug=nejiki_bug).play_challenge(max_battles=21)
+    context, team = opponents[-1]
+    assert context.battle_number == 21
+    assert {(pokemon.pokemon_id, pokemon.indivisual_id) for pokemon in team} <= set(load_nejiki_pool(kind))
+
+
 # ---- 対戦前ヒント ----
 
 def test_hint_contents_by_round():

@@ -52,12 +52,13 @@ def _seed(seed: Optional[int]) -> int:
     return seed if seed is not None else random.SystemRandom().randrange(10 ** 9)
 
 
-def play(seed: Optional[int], advisor_name: Optional[str], input_fn=input, output_fn=print):
+def play(seed: Optional[int], advisor_name: Optional[str], input_fn=input, output_fn=print,
+         nejiki_bug: bool = False):
     seed = _seed(seed)
     output_fn(f"バトルファクトリー（シングル・オープンレベル）  seed={seed}")
     advisor = make_agent(advisor_name, random.Random(f"advisor-{seed}")) if advisor_name else None
     agent = HumanAgent(input_fn, output_fn, advisor=advisor, advisor_name=advisor_name or "AI")
-    challenge = FactoryChallenge(agent, random.Random(seed))
+    challenge = FactoryChallenge(agent, random.Random(seed), nejiki_bug=nejiki_bug)
     try:
         while True:
             run_challenge(challenge, output_fn)
@@ -71,13 +72,13 @@ def play(seed: Optional[int], advisor_name: Optional[str], input_fn=input, outpu
 
 
 def watch(agent_name: str, seed: Optional[int], max_battles: Optional[int], pause: bool,
-          input_fn=input, output_fn=print):
+          input_fn=input, output_fn=print, nejiki_bug: bool = False):
     seed = _seed(seed)
     output_fn(f"観戦: agent={agent_name} seed={seed}")
     pause_fn = (lambda: input_fn("")) if pause else None
     agent = SpectatorAgent(make_agent(agent_name, random.Random(f"agent-{seed}")), output_fn, pause_fn)
     try:
-        run_challenge(FactoryChallenge(agent, random.Random(seed)), output_fn, max_battles)
+        run_challenge(FactoryChallenge(agent, random.Random(seed), nejiki_bug=nejiki_bug), output_fn, max_battles)
     except (EOFError, KeyboardInterrupt):
         output_fn("")
 
@@ -85,7 +86,7 @@ def watch(agent_name: str, seed: Optional[int], max_battles: Optional[int], paus
 # argumentsを省くと、コマンドラインの引数を使う
 def main(arguments: Optional[Sequence[str]] = None):
     # 自動プレイは評価スクリプトと同じものを使う（interface から experiments への依存はこの入口だけ）
-    from experiments.evaluate import evaluate, positive_int
+    from experiments.evaluate import add_nejiki_bug_argument, evaluate, positive_int
 
     parser = argparse.ArgumentParser(description="バトルファクトリー（シングル・オープンレベル）のCLI")
     sub = parser.add_subparsers(dest="mode", required=True)
@@ -106,13 +107,16 @@ def main(arguments: Optional[Sequence[str]] = None):
     auto_parser.add_argument("--seed", type=int, default=0)
     auto_parser.add_argument("--max-battles", type=positive_int, default=None, help="1回の挑戦を打ち切る戦数")
 
+    for mode_parser in (play_parser, watch_parser, auto_parser):
+        add_nejiki_bug_argument(mode_parser)
+
     args = parser.parse_args(arguments)
     if args.mode == "play":
-        play(args.seed, args.advisor)
+        play(args.seed, args.advisor, nejiki_bug=args.nejiki_bug)
     elif args.mode == "watch":
-        watch(args.agent, args.seed, args.max_battles, args.pause)
+        watch(args.agent, args.seed, args.max_battles, args.pause, nejiki_bug=args.nejiki_bug)
     else:
-        print(evaluate(args.agent, args.challenges, args.seed, args.max_battles).format())
+        print(evaluate(args.agent, args.challenges, args.seed, args.max_battles, args.nejiki_bug).format())
 
 
 if __name__ == "__main__":

@@ -60,11 +60,14 @@ class ChallengeResult:
 class FactoryChallenge:
     # rngはポケモンの生成と対戦の乱数（シードを固定すれば、同じ判断をする Agent なら同じ挑戦になる）
     # opponent_agentがNoneなら、相手はエンジンのデフォルト（ランダムな技選択）で戦う
-    def __init__(self, agent, rng: random.Random, state: Optional[FactoryState] = None, opponent_agent=None):
+    # nejiki_bug=Trueなら、21戦目のネジキが49戦目用のセットを使う（generate_opponent_team）
+    def __init__(self, agent, rng: random.Random, state: Optional[FactoryState] = None, opponent_agent=None,
+                 nejiki_bug: bool = False):
         self.agent = agent
         self.rng = rng
         self.state = state if state is not None else FactoryState()
         self.opponent_agent = opponent_agent
+        self.nejiki_bug = nejiki_bug
 
     def context(self) -> FactoryContext:
         state = self.state
@@ -85,7 +88,7 @@ class FactoryChallenge:
         if not state.round_trainers:
             state.round_trainers = pick_opponent_trainers(state.round_number, self.rng)
         trainer = state.round_trainers[state.battle_in_round - 1]
-        state.next_opponent_team = generate_opponent_team(trainer, excluded, self.rng)
+        state.next_opponent_team = generate_opponent_team(trainer, excluded, self.rng, self.nejiki_bug)
         return make_hint(state.round_number, state.next_opponent_team)
 
     # 周の始めのレンタル。この周の相手トレーナーと最初の相手を決め、候補6体から Agent が3体を選ぶ
