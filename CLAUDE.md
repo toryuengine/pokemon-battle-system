@@ -78,7 +78,7 @@
 ```
 src/
   battlelogic/, move/, ability/, item/, pokemon.py, trainer.py   # 対戦エンジン（既存）
-  factory/      # バトルファクトリーのルール（周・連勝・レンタル・交換・ヒント・BP・ポケモン生成）
+  factory/      # バトルファクトリーのルール（周・連勝・レンタル・交換・ヒント・BP・ポケモン生成）。原作の相手トレーナーの思考（trainer_ai.py）もゲーム側の部品としてここに置く
   agents/       # 判断する主体（人間・ランダム・ヒューリスティック・探索・学習済みモデル…）
   interface/    # ユーザーが触る部分（CLI。将来GUI/Web）
   experiments/  # AI手法の評価・学習・ベンチマーク用スクリプト

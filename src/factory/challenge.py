@@ -59,7 +59,7 @@ class ChallengeResult:
 
 class FactoryChallenge:
     # rngはポケモンの生成と対戦の乱数（シードを固定すれば、同じ判断をする Agent なら同じ挑戦になる）
-    # opponent_agentがNoneなら、相手はエンジンのデフォルト（ランダムな技選択）で戦う
+    # opponent_agentがNoneなら、相手は原作の相手トレーナーの思考（trainer_ai）で戦う
     # nejiki_bug=Trueなら、21戦目のネジキが49戦目用のセットを使う（generate_opponent_team）
     def __init__(self, agent, rng: random.Random, state: Optional[FactoryState] = None, opponent_agent=None,
                  nejiki_bug: bool = False):

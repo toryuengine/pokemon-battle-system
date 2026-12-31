@@ -102,6 +102,67 @@ def roll_critical(attacker, move, attacker_ability=NO_ABILITY, defender_ability=
     return rng.random() < get_crit_chance(crit_stage)
 
 
+# ダメージ式の前半（急所の2倍・いのちのたま・乱数・タイプ一致・タイプ相性などを掛ける前まで）
+#   ((Lv×2÷5+2)×威力×攻撃÷50)÷防御×Mod1+2
+# powerは技の威力（状況で変わる技は、呼び出し側で決めて渡す）。
+# 原作の相手トレーナーの思考（factory/trainer_ai.py）も、控えの技のダメージを見積もるのに同じ部分を使う
+def calculate_base_damage(attacker, defender, move, power, weather=None, screen_active=False,
+                          attacker_stages=None, defender_stages=None,
+                          attacker_ability=NO_ABILITY, defender_ability=NO_ABILITY, is_critical=False) -> int:
+    attacker_item = attacker.held_item
+    # 物理技(CATEGORY_PHYSICAL)はatk/defense、それ以外(特殊)はspatk/spdefを使う
+    if move.category == CATEGORY_PHYSICAL:
+        attack_stat = attacker.status.atk
+        defense_stat = defender.status.defense
+        attack_stage = attacker_stages.atk if attacker_stages else 0
+        defense_stage = defender_stages.defense if defender_stages else 0
+    else:
+        attack_stat = attacker.status.spatk
+        defense_stat = defender.status.spdef
+        attack_stage = attacker_stages.spatk if attacker_stages else 0
+        defense_stage = defender_stages.spdef if defender_stages else 0
+
+    attack_stat = apply_stage_to_stat(attack_stat, attack_stage, is_critical, is_attack_side=True)
+    attack_stat = int(attack_stat * attacker_item.get_attack_stat_multiplier(attacker, move))
+    attack_stat = int(attack_stat * attacker_ability.get_attack_stat_multiplier(attacker, move))
+    defense_stat = max(1, apply_stage_to_stat(defense_stat, defense_stage, is_critical, is_attack_side=False))
+    defense_stat = max(1, int(defense_stat * defender_ability.get_defense_stat_multiplier(defender, move)))
+
+    # だいばくはつは相手の防御を半分にして計算する（第4世代仕様）
+    if move.halves_target_defense:
+        defense_stat = max(1, defense_stat // 2)
+
+    # すなあらしの間、いわタイプの特防は1.5倍になる
+    if move.category != CATEGORY_PHYSICAL and weather == "sandstorm" and TYPE_ID_ROCK in (defender.type1, defender.type2):
+        defense_stat = int(defense_stat * 1.5)
+
+    # テクニシャン等は持ち物・じゅうでんの補正前の威力で判定する
+    ability_power_multiplier = (attacker_ability.get_power_multiplier(attacker, defender, move, power)
+                                * defender_ability.get_received_power_multiplier(defender, move))
+
+    # じゅうでん状態なら、でんき技の威力が2倍になる
+    if attacker.current_status.charge_turns_remaining > 0 and move.type == "でんき":
+        power *= 2
+
+    power = int(power * attacker_item.get_power_multiplier(attacker, move) * ability_power_multiplier)
+
+    # ここから先は第4世代のダメージ式の順番どおりに、補正を1つ掛けるたびに切り捨てる
+    #   ((((Lv×2÷5+2)×威力×攻撃÷50)÷防御)×Mod1+2)×急所×Mod2×乱数÷100×タイプ一致×タイプ1×タイプ2×Mod3
+    #   Mod1: やけど・壁・天候・もらいび、Mod2: いのちのたま・メトロノーム、Mod3: たつじんのおび・いろめがね・フィルター・半減実
+    damage = (2 * attacker.level // 5 + 2) * power * attack_stat // 50 // defense_stat
+
+    # やけど状態なら物理技のダメージが半分になる（こんじょうなら受けない）
+    if (move.category == CATEGORY_PHYSICAL and attacker.current_status.status_condition == "burn"
+            and not attacker_ability.ignores_burn_damage_drop):
+        damage = int(damage * BURN_DAMAGE_MULTIPLIER)
+    # リフレクター/ひかりのかべによる軽減。急所に当たった場合は壁を無視する
+    if screen_active and not is_critical:
+        damage = int(damage * 0.5)
+    damage = int(damage * get_weather_power_multiplier(move, weather))
+    damage = int(damage * attacker_ability.get_mod1_multiplier(attacker, move))
+    return damage + 2
+
+
 # attacker_stages/defender_stagesは両者のStatStages。省略時はランク補正なし（0段階）として計算する
 # attacker側の持ち物の効果（ちからのハチマキ・こだわりハチマキ・いのちのたま・メトロノーム等）はここで反映する。
 # 半減実のように発動すると消費される（Battle側で状態を変える必要がある）倍率は、Battle側からextra_multiplierで渡す
@@ -133,58 +194,9 @@ def calculate_damage(attacker, defender, move, weather=None, screen_active=False
     if is_critical is None:
         is_critical = roll_critical(attacker, move, attacker_ability, defender_ability, rng)
 
-    # 物理技(CATEGORY_PHYSICAL)はatk/defense、それ以外(特殊)はspatk/spdefを使う
-    if move.category == CATEGORY_PHYSICAL:
-        attack_stat = attacker.status.atk
-        defense_stat = defender.status.defense
-        attack_stage = attacker_stages.atk if attacker_stages else 0
-        defense_stage = defender_stages.defense if defender_stages else 0
-    else:
-        attack_stat = attacker.status.spatk
-        defense_stat = defender.status.spdef
-        attack_stage = attacker_stages.spatk if attacker_stages else 0
-        defense_stage = defender_stages.spdef if defender_stages else 0
-
-    attack_stat = apply_stage_to_stat(attack_stat, attack_stage, is_critical, is_attack_side=True)
-    attack_stat = int(attack_stat * attacker_item.get_attack_stat_multiplier(attacker, move))
-    attack_stat = int(attack_stat * attacker_ability.get_attack_stat_multiplier(attacker, move))
-    defense_stat = max(1, apply_stage_to_stat(defense_stat, defense_stage, is_critical, is_attack_side=False))
-    defense_stat = max(1, int(defense_stat * defender_ability.get_defense_stat_multiplier(defender, move)))
-
-    # だいばくはつは相手の防御を半分にして計算する（第4世代仕様）
-    if move.halves_target_defense:
-        defense_stat = max(1, defense_stat // 2)
-
-    # すなあらしの間、いわタイプの特防は1.5倍になる
-    if move.category != CATEGORY_PHYSICAL and weather == "sandstorm" and TYPE_ID_ROCK in (defender.type1, defender.type2):
-        defense_stat = int(defense_stat * 1.5)
-
     power = get_hp_based_power(attacker) if move.has_hp_based_power else move.get_power(battle, attacker, defender)
-    # テクニシャン等は持ち物・じゅうでんの補正前の威力で判定する
-    ability_power_multiplier = (attacker_ability.get_power_multiplier(attacker, defender, move, power)
-                                * defender_ability.get_received_power_multiplier(defender, move))
-
-    # じゅうでん状態なら、でんき技の威力が2倍になる
-    if attacker.current_status.charge_turns_remaining > 0 and move.type == "でんき":
-        power *= 2
-
-    power = int(power * attacker_item.get_power_multiplier(attacker, move) * ability_power_multiplier)
-
-    # ここから先は第4世代のダメージ式の順番どおりに、補正を1つ掛けるたびに切り捨てる
-    #   ((((Lv×2÷5+2)×威力×攻撃÷50)÷防御)×Mod1+2)×急所×Mod2×乱数÷100×タイプ一致×タイプ1×タイプ2×Mod3
-    #   Mod1: やけど・壁・天候・もらいび、Mod2: いのちのたま・メトロノーム、Mod3: たつじんのおび・いろめがね・フィルター・半減実
-    damage = (2 * attacker.level // 5 + 2) * power * attack_stat // 50 // defense_stat
-
-    # やけど状態なら物理技のダメージが半分になる（こんじょうなら受けない）
-    if (move.category == CATEGORY_PHYSICAL and attacker.current_status.status_condition == "burn"
-            and not attacker_ability.ignores_burn_damage_drop):
-        damage = int(damage * BURN_DAMAGE_MULTIPLIER)
-    # リフレクター/ひかりのかべによる軽減。急所に当たった場合は壁を無視する
-    if screen_active and not is_critical:
-        damage = int(damage * 0.5)
-    damage = int(damage * get_weather_power_multiplier(move, weather))
-    damage = int(damage * attacker_ability.get_mod1_multiplier(attacker, move))
-    damage += 2
+    damage = calculate_base_damage(attacker, defender, move, power, weather, screen_active,
+                                   attacker_stages, defender_stages, attacker_ability, defender_ability, is_critical)
 
     if is_critical:
         damage = int(damage * CRIT_MULTIPLIER * attacker_ability.critical_multiplier_bonus)
