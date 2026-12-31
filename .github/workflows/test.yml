@@ -1,0 +1,31 @@
+# PR と main への push のたびに、全テストを動かす
+name: テスト
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # 対応する下限（pyproject.toml の requires-python）と、新しいバージョン
+        python-version: ["3.11", "3.14"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: 開発用の依存を入れる
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --group dev
+      - name: テスト
+        run: python -m pytest -q

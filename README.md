@@ -4,6 +4,18 @@
 
 技IDは`src/move/move_XXX.py`の番号で、`data/move.json`のキーと一致する（特性・持ち物も同様）。
 
+## 動かし方
+Python 3.11以上が要る（遊ぶだけなら、ほかに入れるものは無い）。
+```
+cd src
+python main.py
+```
+テストは、リポジトリの一番上で次のように動かす。PRとmainへのpushのときにも、GitHub Actions（`.github/workflows/test.yml`）で自動で動く。
+```
+python -m pip install --group dev    # pytestを入れる（pip 25.1以上）
+python -m pytest -q
+```
+
 ## 実装状況
 
 ### ✅ 実装済み
