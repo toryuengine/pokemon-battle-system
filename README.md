@@ -364,6 +364,12 @@ python -m pytest -q
   - Agentは`agents/registry.py`に名前で登録し、評価・CLIの両方から同じ名前で選ぶ。見える出来事を観測に足したため、変更前より1割強遅くなった（成績は同じ）
   - 2026-10-20の結果（シード0・10000回）: `random`（行動を一様に選ぶ）は平均連勝数0.49・1周目クリア0.03%、`random-noswitch`（交代しない）は平均連勝数1.06・1周目クリア1.3%。相手もランダムに技を選ぶので1戦の勝率は5割前後になり、交代を多く選ぶ分`random`は弱い
 
+- **比較**（`experiments/compare.py`）: 複数のAgentを同じ条件・同じシードで走らせて並べる。差は最初に書いたAgentを基準に、対戦（挑戦）1回ごとの差から95%信頼区間付きで出す。計算は`experiments/stats.py`（平均は標準誤差×1.96、勝率はウィルソンの方法）
+  - `python -m experiments.compare streak --agents random-noswitch greedy --challenges 1000`: 平均連勝数・1〜2周目のクリア率・ネジキ戦（21戦目）の勝率
+  - `python -m experiments.compare battle --agents random-noswitch greedy --rounds 1 5 silver gold --battles 1000`: 1戦単位の勝率。相手の構成・個体値・思考をその周に揃え、両者のチームも全Agentで同じにする。レンタル・交換は入らないので、並び順と対戦中の判断だけの差になる
+  - 挑戦の回数が少ない2周目以降のクリア率やネジキ戦は、`streak`ではなく`battle`で比べる方が確か
+- **相手トレーナーをAgentにする**: `--opponent greedy`のように指定する（評価・比較・CLIのどれでも使える）。省くと原作の相手トレーナーの思考
+
 ### CLIについて
 `src/interface/`。どの進め方も同じ`FactoryChallenge`の上で、判断するAgentだけを差し替える。表示（`print`）はここだけで行い、`factory`は文字列を作らない。テストは`tests/test_interface.py`。
 ```

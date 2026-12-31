@@ -14,7 +14,9 @@ import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
+from agents.base import FactoryAgent
 from agents.registry import AGENTS
+from experiments.stats import margin_95
 from factory import rules
 from factory.challenge import ChallengeResult, FactoryChallenge
 
@@ -28,6 +30,8 @@ class EvaluationSummary:
     challenges: int
     commit: str
     nejiki_bug: bool = False
+    # 相手トレーナーにした Agent の名前。Noneなら原作の相手トレーナーの思考
+    opponent: Optional[str] = None
     win_streaks: List[int] = field(default_factory=list)
     # 周の番号 → (その周に挑んだ回数, クリアした回数)。max_battlesで途中で打ち切った周は、どちらになるか分からないので数えない
     round_attempts: Dict[int, List[int]] = field(default_factory=dict)
@@ -65,10 +69,13 @@ class EvaluationSummary:
                 del self.round_attempts[last.round_number]
 
     def format(self) -> str:
+        margin = margin_95(self.win_streaks)
+        margin_text = "" if margin is None else f" ±{margin:.3f}（95%信頼区間）"
         lines = [
             f"agent={self.agent} seed={self.seed} challenges={self.challenges} commit={self.commit}"
+            + (f" opponent={self.opponent}" if self.opponent else "")
             + ("  ネジキのバグを再現" if self.nejiki_bug else ""),
-            f"平均連勝数: {self.mean_win_streak:.3f}（最大 {max(self.win_streaks)}）",
+            f"平均連勝数: {self.mean_win_streak:.3f}{margin_text}（最大 {max(self.win_streaks)}）",
             f"対戦数: {self.battles}（引き分け {self.draws}・ターン上限 {self.timeouts}）  時間: {self.elapsed_seconds:.1f}秒",
         ]
         for round_number in sorted(self.round_attempts):
@@ -90,18 +97,24 @@ def current_commit() -> str:
         return "unknown"
 
 
+# 相手トレーナーにする Agent。名前がNoneなら、原作の相手トレーナーの思考を使う（None）
+def make_opponent(name: Optional[str], seed: int, index: int) -> Optional[FactoryAgent]:
+    return None if name is None else AGENTS[name](random.Random(f"opponent-{seed}-{index}"))
+
+
 # agent_nameの Agent に challenges 回挑戦させる。max_battlesを渡すと、1回の挑戦をその戦数で打ち切る
 def evaluate(agent_name: str, challenges: int, seed: int, max_battles: Optional[int] = None,
-             nejiki_bug: bool = False) -> EvaluationSummary:
+             nejiki_bug: bool = False, opponent_name: Optional[str] = None) -> EvaluationSummary:
     if challenges < 1 or (max_battles is not None and max_battles < 1):
         raise ValueError(f"challenges and max_battles must be 1 or more: {challenges}, {max_battles}")
     make_agent = AGENTS[agent_name]
-    summary = EvaluationSummary(agent_name, seed, challenges, current_commit(), nejiki_bug)
+    summary = EvaluationSummary(agent_name, seed, challenges, current_commit(), nejiki_bug, opponent_name)
     start = time.perf_counter()
     for index in range(challenges):
         factory_rng = random.Random(seed * SEED_STRIDE + index)
         agent_rng = random.Random(f"agent-{seed}-{index}")
-        challenge = FactoryChallenge(make_agent(agent_rng), factory_rng, nejiki_bug=nejiki_bug)
+        challenge = FactoryChallenge(make_agent(agent_rng), factory_rng, nejiki_bug=nejiki_bug,
+                                     opponent_agent=make_opponent(opponent_name, seed, index))
         summary.add(challenge.play_challenge(max_battles=max_battles))
     summary.elapsed_seconds = time.perf_counter() - start
     return summary
@@ -111,6 +124,12 @@ def evaluate(agent_name: str, challenges: int, seed: int, max_battles: Optional[
 def add_nejiki_bug_argument(parser: argparse.ArgumentParser):
     parser.add_argument("--nejiki-bug", action="store_true",
                         help="21戦目のネジキが49戦目用のセットを使う、プラチナの一部の版のバグを再現する")
+
+
+# --opponent を足す（CLIの各モードでも使う）
+def add_opponent_argument(parser: argparse.ArgumentParser):
+    parser.add_argument("--opponent", choices=sorted(AGENTS), default=None,
+                        help="相手トレーナーにする Agent（省くと、原作の相手トレーナーの思考）")
 
 
 # コマンドラインの引数用。1以上の整数だけを受け付ける
@@ -128,8 +147,10 @@ def main():
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--max-battles", type=positive_int, default=None, help="1回の挑戦を打ち切る戦数")
     add_nejiki_bug_argument(parser)
+    add_opponent_argument(parser)
     args = parser.parse_args()
-    print(evaluate(args.agent, args.challenges, args.seed, args.max_battles, args.nejiki_bug).format())
+    print(evaluate(args.agent, args.challenges, args.seed, args.max_battles, args.nejiki_bug,
+                   args.opponent).format())
 
 
 if __name__ == "__main__":
