@@ -37,6 +37,10 @@ class FactoryAgent(ABC):
     def choose_trade(self, observation: TradeObservation) -> Optional[Tuple[int, int]]:
         ...
 
+    # 直前の choose_action の根拠を、人間に見せる文の一覧で返す（助言の表示用）。根拠の無い Agent は空のまま
+    def explain_action(self) -> Sequence[str]:
+        return ()
+
     # 対戦が終わったときに呼ばれる（最後のターンの経過と勝敗）。判断はしないので、必要な Agent だけが上書きする
     def on_battle_end(self, observation: BattleEndObservation):
         pass

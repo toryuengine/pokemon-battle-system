@@ -108,11 +108,12 @@ class HumanAgent(FactoryAgent):
         self.show("", *battle_state(observation))
 
     def _choose_from(self, observation: TurnObservation, actions: Sequence[TurnAction], prompt: str,
-                     advice: Optional[TurnAction]) -> TurnAction:
+                     advice: Optional[TurnAction], reasons: Sequence[str] = ()) -> TurnAction:
         for number, action in enumerate(actions, 1):
             self.show(f"  {number}. {action_text(action, observation)}")
         if advice is not None:
             self._advise(action_text(advice, observation))
+            self.show(*[f"    {line}" for line in reasons])
         while True:
             numbers = _parse_numbers(self._ask(f"{prompt} {HELP_TEXT} > "))
             if numbers and len(numbers) == 1 and 1 <= numbers[0] <= len(actions):
@@ -122,7 +123,8 @@ class HumanAgent(FactoryAgent):
     def choose_action(self, observation: TurnObservation) -> TurnAction:
         self._show_turn(observation)
         advice = self.advisor.choose_action(observation) if self.advisor is not None else None
-        return self._choose_from(observation, observation.legal_actions, "行動を選んでください", advice)
+        reasons = self.advisor.explain_action() if self.advisor is not None else ()
+        return self._choose_from(observation, observation.legal_actions, "行動を選んでください", advice, reasons)
 
     def choose_replacement(self, observation: TurnObservation, reason: str) -> int:
         self._show_turn(observation)
