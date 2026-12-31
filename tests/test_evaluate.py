@@ -1,4 +1,5 @@
 """評価スクリプト（src/experiments/evaluate.py）のテスト。"""
+import io
 import sys
 from types import SimpleNamespace
 
@@ -6,7 +7,7 @@ import pytest
 
 from experiments import evaluate as evaluate_module
 from experiments.evaluate import EvaluationSummary, evaluate
-from factory.challenge import ChallengeResult
+from factory.challenge import ChallengeResult, FactoryChallenge
 from interface import cli
 
 
@@ -59,3 +60,26 @@ def test_commands_reject_zero(monkeypatch, capsys, main, arguments):
         main()
     assert error.value.code == 2
     assert "1以上の整数" in capsys.readouterr().err
+
+
+# どの進め方でも --nejiki-bug を受け付けて、挑戦に渡す
+@pytest.mark.parametrize("main, arguments", [
+    (evaluate_module.main, ["--challenges", "1"]), (cli.main, ["auto", "--challenges", "1"]),
+    (cli.main, ["watch", "--max-battles", "1"]), (cli.main, ["play"]),
+])
+@pytest.mark.parametrize("nejiki_bug", [False, True])
+def test_commands_pass_nejiki_bug(monkeypatch, main, arguments, nejiki_bug):
+    received = []
+
+    class RecordingChallenge(FactoryChallenge):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            received.append(self.nejiki_bug)
+
+    monkeypatch.setattr(evaluate_module, "FactoryChallenge", RecordingChallenge)
+    monkeypatch.setattr(cli, "FactoryChallenge", RecordingChallenge)
+    # 人間が遊ぶ画面は、最初の入力で終わらせる（inputは関数の定義時に決まるので、標準入力の方を空にする）
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    monkeypatch.setattr(sys, "argv", ["command"] + arguments + (["--nejiki-bug"] if nejiki_bug else []))
+    main()
+    assert received == [nejiki_bug]

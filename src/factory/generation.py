@@ -139,10 +139,13 @@ def pick_opponent_trainers(round_number: int, rng: random.Random) -> List[Union[
 # 5・6.4・8 相手のチーム3体。trainerはpick_opponent_trainersの値で、チーム全員がそのトレーナーの周の構成・個体値になる。
 # excludedと同じ種族・同じ持ち物は除外し、チームの中でも種族・持ち物は重ならない。
 # excludedに渡すのは、第1戦ならレンタル候補の6体、第2戦以降なら交換する前の自分の3体と直前の相手の3体
+# nejiki_bug=Trueなら、プラチナの一部の版のバグ（仕様書11節）を再現する。オープンレベルでは、21戦目のネジキが
+# 49戦目用のセット（伝説を含む）を使う。個体値は21戦目の12のままで、49戦目は変わらない
 def generate_opponent_team(trainer: Union[int, str], excluded: Sequence[FactoryPokemon],
-                           rng: random.Random) -> List[FactoryPokemon]:
+                           rng: random.Random, nejiki_bug: bool = False) -> List[FactoryPokemon]:
     if trainer in rules.NEJIKI_IV:
-        slot = (trainer, load_nejiki_pool(trainer), rules.NEJIKI_IV[trainer])
+        pool = load_nejiki_pool("gold" if nejiki_bug else trainer)
+        slot = (trainer, pool, rules.NEJIKI_IV[trainer])
     else:
         source_round = rules.round_of_trainer(trainer)
         slot = (source_round, round_pool(source_round), rules.iv_for_round(source_round))

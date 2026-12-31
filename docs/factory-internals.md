@@ -16,7 +16,7 @@ HGSS のソースは読んでいない。
 | ヒント | レンタル・交換を選ぶ**前**に出る。ネジキ戦も同じ周の普通のヒント。5周目以降で、2体以上に共通するタイプが無ければ「いろいろなタイプ」 | `frontier_scripts_battle_factory.s`、`frscrcmd_battle_factory.c` の `BF_FUNC_GET_COMMON_TYPE` |
 | 引き分け | プレイヤーの負け | `field_battle_data_transfer.c` の `CheckPlayerWonBattle` |
 
-銀ネジキのセットは、このソース（プラチナ）では伝説を含む759〜950番。このリポジトリは HGSS に合わせて351〜486番を使っている（README・仕様書11節）。
+銀ネジキのセットは、このソース（プラチナ）では伝説を含む759〜950番。このリポジトリは HGSS に合わせて351〜486番を使っている（README・仕様書11節）。`--nejiki-bug` を付けると、個体値12のまま759〜950番を使う。
 
 ## ターン終了時の決着（`battle_controller_player.c`）
 
