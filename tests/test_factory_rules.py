@@ -1,4 +1,6 @@
 """バトルファクトリーのルールの表（仕様書6.2・6.3・7・8・9節）を固定するテスト。"""
+from collections import Counter
+
 import pytest
 
 from factory import rules
@@ -71,12 +73,19 @@ def test_nejiki_battles_are_seventh_of_round_3_and_7():
     assert (rules.round_number_of(48), rules.battle_in_round_of(48)) == (7, 7)
 
 
-# 6.4 相手のポケモンの周：第1〜6戦は今の周か1つ前の周、第7戦は次の周
-@pytest.mark.parametrize("round_number, battle_in_round, candidates", [
-    (1, 1, [1]), (1, 6, [1]), (1, 7, [2]), (2, 1, [2, 1]), (5, 6, [5, 4]), (5, 7, [6]),
+# 6.4 相手トレーナーの番号の範囲と、その人の手持ちの周ごとの人数（原作の表）。
+# 第1〜6戦は1つ前の周が20人・今の周が19人、第7戦は次の周。8周目以降は何戦目でも20人だけが7周目の扱い
+@pytest.mark.parametrize("round_number, battle_in_round, first, last, counts", [
+    (1, 1, 0, 98, {1: 99}), (1, 7, 100, 118, {2: 19}),
+    (2, 1, 80, 118, {1: 20, 2: 19}), (2, 7, 120, 138, {3: 19}),
+    (3, 6, 100, 138, {2: 20, 3: 19}), (5, 6, 140, 178, {4: 20, 5: 19}), (5, 7, 180, 198, {6: 19}),
+    (6, 7, 200, 218, {7: 19}), (7, 1, 180, 218, {6: 20, 7: 19}),
+    (8, 1, 200, 298, {7: 20, 8: 79}), (8, 7, 200, 298, {7: 20, 8: 79}), (12, 3, 200, 298, {7: 20, 8: 79}),
 ])
-def test_opponent_round_candidates(round_number, battle_in_round, candidates):
-    assert rules.opponent_round_candidates(round_number, battle_in_round) == candidates
+def test_opponent_trainers(round_number, battle_in_round, first, last, counts):
+    trainer_ids = rules.opponent_trainer_ids(round_number, battle_in_round)
+    assert (trainer_ids[0], trainer_ids[-1]) == (first, last)
+    assert Counter(rules.round_of_trainer(trainer_id) for trainer_id in trainer_ids) == counts
 
 
 # 交換できるのは第1〜6戦の勝利後だけ

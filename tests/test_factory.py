@@ -9,7 +9,7 @@ from factory import rules
 from factory.battle_runner import FactoryBattleResult
 from factory.challenge import FactoryChallenge
 from factory.generation import (generate_opponent_team, generate_rental_candidates,
-                                make_factory_pokemon, round_pool)
+                                make_factory_pokemon, pick_opponent_trainers, rental_pool, round_pool)
 from factory.hint import Hint, make_hint, most_common_type
 from factory.state import FactoryState
 from pokemon import Pokemon
@@ -74,7 +74,7 @@ def test_rental_candidates_without_strong(seed, round_number):
 
     assert len(candidates) == rules.RENTAL_CANDIDATE_COUNT
     assert_clauses(candidates)
-    pool = set(round_pool(round_number))
+    pool = set(rental_pool(round_number))
     for pokemon in candidates:
         assert (pokemon.pokemon_id, pokemon.indivisual_id) in pool
         assert pokemon.iv == rules.iv_for_round(round_number)
@@ -92,6 +92,35 @@ def test_rental_candidates_with_strong(seed):
     assert (len(strong), len(normal)) == (2, 4)
     assert all((pokemon.pokemon_id, pokemon.indivisual_id) in set(round_pool(4)) for pokemon in strong)
     assert all((pokemon.pokemon_id, pokemon.indivisual_id) in set(round_pool(3)) for pokemon in normal)
+
+
+# 5〜7周目のレンタルには、相手と違って1・2番目のバリエーションが出ない。8周目以降は全部出る
+def test_rental_pool_groups():
+    entries = load_pokemon_data()
+
+    def groups_of(pool):
+        return {entries[pokemon_id]["indivisual"][indivisual_id]["group"] for pokemon_id, indivisual_id in pool}
+
+    for round_number in (1, 2, 3, 4):
+        assert rental_pool(round_number) == round_pool(round_number)
+    for round_number in (5, 6, 7):
+        assert groups_of(rental_pool(round_number)) == {6, 7, 8}
+        assert groups_of(round_pool(round_number)) == {4, 5, 6, 7, 8}
+    assert groups_of(rental_pool(8)) == groups_of(rental_pool(20)) == {4, 5, 6, 7, 8}
+
+
+# 強いポケモンは後ろに作って5・6番目だけを入れ替えるので、1体ならどこにでも出るが、4体なら後ろに偏る
+def test_strong_rental_positions():
+    counts = [0] * 6
+    for seed in range(3000):
+        candidates = generate_rental_candidates(1, 7, random.Random(seed))
+        (position,) = [index for index, pokemon in enumerate(candidates) if pokemon.iv == 4]
+        counts[position] += 1
+    assert min(counts) > 0
+    # 4体なら、最初の2か所に強いポケモンが来るのは、5・6番目との入れ替えのときだけ
+    strong_at_front = sum(generate_rental_candidates(1, 28, random.Random(seed))[0].iv == 4 for seed in range(600))
+    strong_at_third = sum(generate_rental_candidates(1, 28, random.Random(seed))[2].iv == 4 for seed in range(600))
+    assert strong_at_front < 300 < strong_at_third
 
 
 # 伝説は5周目以降のプールにしかいない（4周目までのレンタルには出ない）
@@ -120,7 +149,7 @@ def player_team_for_test():
 @pytest.mark.parametrize("seed", range(20))
 def test_opponent_team_excludes_player_species_and_items(seed):
     player = player_team_for_test()
-    team = generate_opponent_team(5, 3, 31, player, random.Random(seed))
+    team = generate_opponent_team(170, player, random.Random(seed))
 
     assert len(team) == rules.TEAM_SIZE
     assert_clauses(team)
@@ -128,43 +157,36 @@ def test_opponent_team_excludes_player_species_and_items(seed):
     assert not {pokemon.item_id for pokemon in team} & {pokemon.item_id for pokemon in player}
 
 
-# 第1〜6戦：1周目は1周目だけ、それ以降は今の周か1つ前の周（チーム全員が同じ周）
-@pytest.mark.parametrize("seed", range(20))
-def test_opponent_team_round_for_battles_1_to_6(seed):
-    rng = random.Random(seed)
-    team = generate_opponent_team(1, 4, 4, player_team_for_test(), rng)
-    assert {pokemon.source_round for pokemon in team} == {1}
-    assert {pokemon.iv for pokemon in team} == {0}
-
-    team = generate_opponent_team(3, 2, 16, player_team_for_test(), rng)
-    (source_round,) = {pokemon.source_round for pokemon in team}
-    assert source_round in (2, 3)
-    assert {pokemon.iv for pokemon in team} == {rules.iv_for_round(source_round)}
+# チーム全員が、トレーナーの番号で決まる周の構成・個体値になる
+@pytest.mark.parametrize("trainer, source_round, iv", [
+    (0, 1, 0), (99, 1, 0), (100, 2, 4), (139, 3, 8), (160, 5, 16), (199, 6, 20), (200, 7, 24), (219, 7, 24), (220, 8, 31),
+])
+def test_opponent_team_follows_trainer(trainer, source_round, iv):
+    team = generate_opponent_team(trainer, player_team_for_test(), random.Random(trainer))
+    assert {pokemon.source_round for pokemon in team} == {source_round}
+    assert {pokemon.iv for pokemon in team} == {iv}
     assert all((pokemon.pokemon_id, pokemon.indivisual_id) in set(round_pool(source_round)) for pokemon in team)
 
 
-# 第1〜6戦では、今の周と1つ前の周のどちらも出てくる
-def test_opponent_team_uses_both_current_and_previous_round():
-    rng = random.Random(0)
-    rounds = {generate_opponent_team(4, 1, 22, player_team_for_test(), rng)[0].source_round for _ in range(50)}
-    assert rounds == {3, 4}
-
-
-# 第7戦は次の周の構成・個体値
-@pytest.mark.parametrize("round_number", [1, 2, 4, 5, 8])
-def test_opponent_team_for_battle_7_uses_next_round(round_number):
-    battle_number = (round_number - 1) * 7 + 7
-    team = generate_opponent_team(round_number, 7, battle_number, player_team_for_test(), random.Random(0))
-    assert {pokemon.iv for pokemon in team} == {rules.iv_for_round(round_number + 1)}
-    assert all((pokemon.pokemon_id, pokemon.indivisual_id) in set(round_pool(round_number + 1)) for pokemon in team)
+# 周の7人は重ならず、それぞれの戦の範囲から選ばれる。21・49戦目はネジキ
+@pytest.mark.parametrize("round_number", range(1, 11))
+def test_pick_opponent_trainers(round_number):
+    for seed in range(20):
+        trainers = pick_opponent_trainers(round_number, random.Random(seed))
+        assert len(set(trainers)) == len(trainers) == rules.BATTLES_PER_ROUND
+        for battle_in_round, trainer in enumerate(trainers, 1):
+            if battle_in_round == 7 and round_number in (3, 7):
+                assert trainer == {3: "silver", 7: "gold"}[round_number]
+            else:
+                assert trainer in rules.opponent_trainer_ids(round_number, battle_in_round)
 
 
 # ネジキ戦：21戦目は銀（バリエーション1・伝説なし・個体値12）、49戦目は金（バリエーション4＋伝説・個体値31）
 @pytest.mark.parametrize("seed", range(10))
 def test_nejiki_teams(seed):
     rng = random.Random(seed)
-    silver = generate_opponent_team(3, 7, 21, player_team_for_test(), rng)
-    gold = generate_opponent_team(7, 7, 49, player_team_for_test(), rng)
+    silver = generate_opponent_team("silver", player_team_for_test(), rng)
+    gold = generate_opponent_team("gold", player_team_for_test(), rng)
 
     assert {pokemon.iv for pokemon in silver} == {12}
     assert {pokemon.source_round for pokemon in silver} == {"silver"}
@@ -200,16 +222,17 @@ def test_most_common_type_by_count():
 
 # 最も多いタイプ：同数なら第4世代の内部番号が小さい方（ノーマル→かくとう→ひこう→どく→…）
 def test_most_common_type_tie_breaks_by_internal_order():
-    # リザードン（ほのお/ひこう）・カメックス（みず）・フシギバナ（くさ/どく） → すべて1つずつで、ひこうが最優先
+    # くさ・どく が2体ずつ → data/type.jsonの順ではなく、内部番号の小さい どく
+    assert most_common_type([spec("フシギバナ"), spec("ウツボット"), spec("カメックス")]) == type_id_of("どく")
+    # ほのお・ひこう が2体ずつ → ひこう
+    assert most_common_type([spec("リザードン"), spec("ファイヤー"), spec("カメックス")]) == type_id_of("ひこう")
+
+
+# どのタイプも1体ずつなら、本編では「いろいろなタイプ」という内容になり、タイプは分からない
+def test_most_common_type_is_none_when_all_types_differ():
     team = [spec("カメックス"), spec("フシギバナ"), spec("リザードン")]
-    assert most_common_type(team) == type_id_of("ひこう")
-    # カメックス（みず）・リザードン（ほのお/ひこう）だけなら、ひこう→ほのお→みず の順
-    assert most_common_type([spec("カメックス"), spec("リザードン")]) == type_id_of("ひこう")
-    # みず と ほのお（data/type.jsonでは ほのお=1・みず=2 だが、内部番号でも ほのお が先）
-    assert most_common_type([spec("カメックス"), spec("ブーバーン")]) == type_id_of("ほのお")
-    # data/type.jsonのIDの順（ほのお=1・みず=2・かくとう=6・どく=7）ではなく、内部番号の順（かくとう・どく が先）になる
-    assert most_common_type([spec("ブーバーン"), spec("カイリキー")]) == type_id_of("かくとう")
-    assert most_common_type([spec("カメックス"), spec("ベトベトン")]) == type_id_of("どく")
+    assert most_common_type(team) is None
+    assert make_hint(5, team) == Hint(rules.HINT_MOST_COMMON_TYPE, type_id=None)
 
 
 # ---- 挑戦の進行 ----
@@ -325,6 +348,31 @@ def test_order_is_applied_and_hint_is_given(monkeypatch):
     assert agent.order_observations[0].hint == record.hint
     assert record.hint.kind == rules.HINT_ALL_NAMES
     assert record.hint.pokemon_ids == tuple(pokemon.pokemon_id for pokemon in record.opponent_team)
+
+
+# レンタル・交換を決める前に、次の相手のヒントが渡る。次の相手は、レンタル候補の6体や、
+# 交換前の自分の3体・直前の相手の3体と、種族も持ち物も重ならない
+def test_hint_and_opponent_are_decided_before_rental_and_trade(monkeypatch):
+    opponents = rig_battles(monkeypatch)
+    agent = ScriptedAgent(trade=(1, 2))
+    challenge = FactoryChallenge(agent, random.Random(1))
+
+    result = challenge.play_challenge(max_battles=70)
+
+    def assert_no_overlap(team, others):
+        assert not {pokemon.pokemon_id for pokemon in team} & {pokemon.pokemon_id for pokemon in others}
+        assert not {pokemon.item_id for pokemon in team} & {pokemon.item_id for pokemon in others}
+
+    rentals, trades = iter(agent.rental_observations), iter(agent.trade_observations)
+    for index, record in enumerate(result.battles):
+        observation = next(rentals) if record.battle_in_round == 1 else next(trades)
+        assert observation.hint == record.hint
+        assert observation.context.battle_number == record.battle_number
+        if record.battle_in_round == 1:
+            assert_no_overlap(record.opponent_team, observation.candidates)
+        else:
+            assert_no_overlap(record.opponent_team, observation.team)
+            assert_no_overlap(record.opponent_team, opponents[index - 1][1])
 
 
 @pytest.mark.parametrize("method, value", [

@@ -6,11 +6,11 @@ build() で Pokemon を作り直す。勝利後の全回復（HP・PP・状態�
 """
 import random
 from dataclasses import dataclass
-from typing import Iterable, List, Optional, Sequence, Tuple
+from typing import Iterable, List, Optional, Sequence, Tuple, Union
 
 from factory import rules
 from pokemon import Pokemon, _roll_gender
-from readpokemondata import load_nejiki_pool, load_pokemon_data, load_round_pool
+from readpokemondata import load_nejiki_pool, load_pokemon_data, load_rental_pool, load_round_pool
 
 
 # ファクトリーの1体。対戦ごとに build() で Pokemon を作る
@@ -68,7 +68,12 @@ def make_factory_pokemon(pokemon_id: int, indivisual_id: int, iv: int, rng: rand
     return FactoryPokemon(pokemon_id, indivisual_id, level, iv, gender, ability_id, source_round)
 
 
-# 周の番号 → その周で出てくるセットの一覧
+# 周の番号 → レンタル候補に出てくるセットの一覧（5〜7周目は、相手と違って1・2番目のバリエーションが出ない）
+def rental_pool(round_number: int) -> List[Tuple[int, int]]:
+    return load_rental_pool(rules.round_pool_index(round_number))
+
+
+# 周の番号 → その周の相手が使うセットの一覧
 def round_pool(round_number: int) -> List[Tuple[int, int]]:
     return load_round_pool(rules.round_pool_index(round_number))
 
@@ -104,28 +109,43 @@ def _pick_team(slots: Iterable[Tuple[object, Sequence[Tuple[int, int]], int]], r
 
 # 4・6.3 レンタル候補6体。全員が別種族・別の持ち物。
 # 「強いポケモン」（rules.strong_rental_count）の分は次の周の構成・個体値で作る。
-# 強いポケモンが候補のどこに来るかは分からないので、作った後で並びを混ぜる（推測。READMEの「推測で決めた細かい仕様」）
+# 強いポケモンは候補の後ろの方に作り、最後に5番目・6番目をそれぞれ、6体のどれかと入れ替える。
+# 原作どおりなので、完全には混ざらない（強いポケモンが3体以上なら、4番目より前の強いポケモンはあまり動かない）
 def generate_rental_candidates(round_number: int, rent_trade_count: int, rng: random.Random) -> List[FactoryPokemon]:
     strong_count = rules.strong_rental_count(rent_trade_count)
-    strong_slot = (round_number + 1, round_pool(round_number + 1), rules.iv_for_round(round_number + 1))
-    normal_slot = (round_number, round_pool(round_number), rules.iv_for_round(round_number))
-    slots = [strong_slot] * strong_count + [normal_slot] * (rules.RENTAL_CANDIDATE_COUNT - strong_count)
+    strong_slot = (round_number + 1, rental_pool(round_number + 1), rules.iv_for_round(round_number + 1))
+    normal_slot = (round_number, rental_pool(round_number), rules.iv_for_round(round_number))
+    slots = [normal_slot] * (rules.RENTAL_CANDIDATE_COUNT - strong_count) + [strong_slot] * strong_count
     candidates = _pick_team(slots, rng)
-    rng.shuffle(candidates)
+    for index in (4, 5):
+        other = rng.randrange(rules.RENTAL_CANDIDATE_COUNT)
+        candidates[index], candidates[other] = candidates[other], candidates[index]
     return candidates
 
 
-# 5・6.4・8 相手のチーム3体。プレイヤーの手持ちと同じ種族・同じ持ち物は除外し、チームの中でも種族・持ち物は重ならない。
-# battle_numberは連勝の何戦目か（1始まり）。21戦目・49戦目はネジキのプールと個体値で作る。
-# 第1〜6戦で「今の周か1つ前の周」のどちらを使うかは、チーム単位で半々に決める（推測。READMEの「推測で決めた細かい仕様」）
-def generate_opponent_team(round_number: int, battle_in_round: int, battle_number: int,
-                           player_team: Sequence[FactoryPokemon], rng: random.Random) -> List[FactoryPokemon]:
-    kind = rules.nejiki_kind(battle_number)
-    if kind is not None:
-        slot = (kind, load_nejiki_pool(kind), rules.NEJIKI_IV[kind])
+# 6.4・8 周の7戦分の相手トレーナーを、周の始めにまとめて選ぶ。同じ人は周の中で2度出ない。
+# トレーナーの番号（rules.opponent_trainer_ids）か、ネジキ戦なら"silver"/"gold"を、第1戦から順に並べて返す
+def pick_opponent_trainers(round_number: int, rng: random.Random) -> List[Union[int, str]]:
+    trainers = []
+    for battle_in_round in range(1, rules.BATTLES_PER_ROUND + 1):
+        battle_number = (round_number - 1) * rules.BATTLES_PER_ROUND + battle_in_round
+        trainer = rules.nejiki_kind(battle_number)
+        while trainer is None or trainer in trainers:
+            trainer = rng.choice(rules.opponent_trainer_ids(round_number, battle_in_round))
+        trainers.append(trainer)
+    return trainers
+
+
+# 5・6.4・8 相手のチーム3体。trainerはpick_opponent_trainersの値で、チーム全員がそのトレーナーの周の構成・個体値になる。
+# excludedと同じ種族・同じ持ち物は除外し、チームの中でも種族・持ち物は重ならない。
+# excludedに渡すのは、第1戦ならレンタル候補の6体、第2戦以降なら交換する前の自分の3体と直前の相手の3体
+def generate_opponent_team(trainer: Union[int, str], excluded: Sequence[FactoryPokemon],
+                           rng: random.Random) -> List[FactoryPokemon]:
+    if trainer in rules.NEJIKI_IV:
+        slot = (trainer, load_nejiki_pool(trainer), rules.NEJIKI_IV[trainer])
     else:
-        source_round = rng.choice(rules.opponent_round_candidates(round_number, battle_in_round))
+        source_round = rules.round_of_trainer(trainer)
         slot = (source_round, round_pool(source_round), rules.iv_for_round(source_round))
     return _pick_team([slot] * rules.TEAM_SIZE, rng,
-                      excluded_species=[pokemon.pokemon_id for pokemon in player_team],
-                      excluded_items=[pokemon.item_id for pokemon in player_team])
+                      excluded_species=[pokemon.pokemon_id for pokemon in excluded],
+                      excluded_items=[pokemon.item_id for pokemon in excluded])

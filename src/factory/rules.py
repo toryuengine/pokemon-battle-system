@@ -108,14 +108,38 @@ def hint_kind(round_number: int) -> str:
     return HINT_MOST_COMMON_TYPE
 
 
-# 6.4 第何戦かから、相手のポケモンを作るときに使ってよい周の候補（周の番号のリスト）。
-# 第1〜6戦は今の周か1つ前の周（1周目は1つ前が無いので1周目だけ）、第7戦は次の周
-def opponent_round_candidates(round_number: int, battle_in_round: int) -> list:
+# 6.4 相手トレーナーの番号。原作では、対戦ごとにトレーナーを1人選び、そのトレーナーの番号で手持ちの周（構成・個体値）が決まる。
+# 値はプラチナの解析（pret/pokeplatinum の battle_factory_helpers.c）による。
+# 範囲の最後の1人は、原作の計算（最小値 + 乱数 % (最大値 - 最小値)）では選ばれないので、含めない
+# 8周目以降は、何戦目でも200〜298番
+_LAST_DISTINCT_ROUND = 8
+_LATE_ROUND_TRAINERS = range(200, 299)
+# トレーナーの番号がこの値より小さければ、その位置（1始まり）の周の構成・個体値になる。どれより大きくても8周目の扱い
+_TRAINER_ID_LIMITS = (100, 120, 140, 160, 180, 200, 220)
+
+
+# 周の番号と周の何戦目か → その対戦で選ばれるトレーナーの番号の範囲（ネジキ戦は別に決める）
+# 2〜7周目の第1〜6戦は39人で、1つ前の周の20人と今の周の19人からなる。第7戦は次の周の19人
+def opponent_trainer_ids(round_number: int, battle_in_round: int) -> range:
+    if round_number < 1:
+        raise ValueError(f"round_number must be 1 or more: {round_number}")
+    if round_number >= _LAST_DISTINCT_ROUND:
+        return _LATE_ROUND_TRAINERS
     if battle_in_round == BATTLES_PER_ROUND:
-        return [round_number + 1]
+        first = 80 + 20 * round_number
+        return range(first, first + 19)
     if round_number == 1:
-        return [1]
-    return [round_number, round_number - 1]
+        return range(0, 99)
+    first = 40 + 20 * round_number
+    return range(first, first + 39)
+
+
+# トレーナーの番号 → 手持ちを何周目の構成・個体値で作るか（8は8周目以降）
+def round_of_trainer(trainer_id: int) -> int:
+    for index, limit in enumerate(_TRAINER_ID_LIMITS):
+        if trainer_id < limit:
+            return index + 1
+    return _LAST_DISTINCT_ROUND
 
 
 # 交換できるのは第1〜6戦の勝利後（第7戦の後は周が終わってレンタルからやり直し）

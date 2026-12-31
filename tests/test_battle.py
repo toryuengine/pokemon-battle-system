@@ -1546,3 +1546,43 @@ def test_missed_move_is_not_a_failure(monkeypatch):
     battle = Battle(user, make("カビゴン", ["つるぎのまい"]), rng=random.Random(0))
     result = battle.use_move(user, battle.pokemon2, user.moves[0])
     assert (result["failed"], result["missed"]) == (False, True)
+
+
+# ---- ターン終了時の決着（Issue 62） ----
+
+# 最後の1体どうしの対戦を作る（user側が必ず速い）
+def last_pokemon_battle():
+    fast, slow = make("カビゴン", ["つるぎのまい"]), make("カビゴン", ["つるぎのまい"])
+    fast.status.spd = slow.status.spd + 100
+    for pokemon in (fast, slow):
+        pokemon.current_status.current_hp = 1
+    return Battle(fast, slow, rng=random.Random(0))
+
+
+# 両者がどくで倒れるHPでも、先に処理される（速い）側が倒れた時点で決着し、同時全滅にはならない
+def test_poison_defeats_only_the_faster_side():
+    battle = last_pokemon_battle()
+    for pokemon in (battle.pokemon1, battle.pokemon2):
+        pokemon.current_status.status_condition = "poison"
+    assert battle.process_end_of_turn()
+    assert battle.pokemon2.current_status.current_hp == 1
+    assert battle.get_winning_trainer() is battle.trainer2
+
+
+# 天候のダメージは両者にまとめて入ってから決着を調べるので、同時全滅になる
+def test_weather_damage_can_defeat_both_sides():
+    battle = last_pokemon_battle()
+    battle.weather, battle.weather_turns_remaining = "hail", 5
+    assert battle.process_end_of_turn()
+    assert battle.trainer1.is_defeated() and battle.trainer2.is_defeated()
+
+
+# みらいよちの後は決着を調べず、ほろびのうたまで処理するので、同時全滅になる
+def test_future_sight_and_perish_song_can_defeat_both_sides():
+    battle = last_pokemon_battle()
+    battle.trainer1.future_sight_turns_remaining = 1
+    battle.trainer1.future_sight_damage = 100
+    battle.trainer1.future_sight_hitrate = 100
+    battle.pokemon2.current_status.perish_turns_remaining = 1
+    assert battle.process_end_of_turn()
+    assert battle.trainer1.is_defeated() and battle.trainer2.is_defeated()

@@ -119,6 +119,8 @@ def hint_text(hint: Optional[Hint]) -> str:
         return f"相手の先発: {pokemon_name(hint.pokemon_ids[0])}（{move_name(hint.move_id)}を覚えている）"
     if hint.kind == rules.HINT_LEAD_MOVE:
         return f"相手の先発は {move_name(hint.move_id)} を覚えている"
+    if hint.type_id is None:
+        return "相手のタイプはばらばら（2体以上に共通するタイプが無い）"
     return f"相手に最も多いタイプ: {type_name(hint.type_id)}"
 
 
