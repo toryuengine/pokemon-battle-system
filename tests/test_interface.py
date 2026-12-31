@@ -303,3 +303,16 @@ def test_narrator_shows_added_events(kind, data, expected):
 def test_all_volatiles_have_names():
     for name, _ in VOLATILE_FLAGS:
         assert name in VOLATILE_NAMES
+
+
+# 遊んでいる途中の「q」・Ctrl-C・入力の終わりは、どれも連勝・BPを表示して普通に終わる
+@pytest.mark.parametrize("error", [None, KeyboardInterrupt, EOFError])
+def test_play_can_be_stopped(error):
+    def input_fn(prompt):
+        if error is not None:
+            raise error()
+        return "q"
+
+    output = []
+    cli.play(0, None, input_fn=input_fn, output_fn=output.append)
+    assert output[-1] == "やめました（連勝 0・BP 0）"
