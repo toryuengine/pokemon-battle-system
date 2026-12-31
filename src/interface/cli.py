@@ -82,6 +82,9 @@ def watch(agent_name: str, seed: Optional[int], max_battles: Optional[int], paus
 
 
 def main():
+    # 自動プレイは評価スクリプトと同じものを使う（interface から experiments への依存はこの入口だけ）
+    from experiments.evaluate import evaluate, positive_int
+
     parser = argparse.ArgumentParser(description="バトルファクトリー（シングル・オープンレベル）のCLI")
     sub = parser.add_subparsers(dest="mode", required=True)
 
@@ -92,14 +95,14 @@ def main():
     watch_parser = sub.add_parser("watch", help="AIの挑戦を表示しながら見る")
     watch_parser.add_argument("--agent", choices=sorted(AGENTS), default="random")
     watch_parser.add_argument("--seed", type=int, default=None)
-    watch_parser.add_argument("--max-battles", type=int, default=None, help="この戦数で打ち切る")
+    watch_parser.add_argument("--max-battles", type=positive_int, default=None, help="この戦数で打ち切る")
     watch_parser.add_argument("--pause", action="store_true", help="1ターンごとにEnterを待つ")
 
     auto_parser = sub.add_parser("auto", help="AIに表示なしで多数回挑戦させて成績を出す")
     auto_parser.add_argument("--agent", choices=sorted(AGENTS), default="random")
-    auto_parser.add_argument("--challenges", type=int, default=1000)
+    auto_parser.add_argument("--challenges", type=positive_int, default=1000)
     auto_parser.add_argument("--seed", type=int, default=0)
-    auto_parser.add_argument("--max-battles", type=int, default=None, help="1回の挑戦を打ち切る戦数")
+    auto_parser.add_argument("--max-battles", type=positive_int, default=None, help="1回の挑戦を打ち切る戦数")
 
     args = parser.parse_args()
     if args.mode == "play":
@@ -107,8 +110,6 @@ def main():
     elif args.mode == "watch":
         watch(args.agent, args.seed, args.max_battles, args.pause)
     else:
-        # 自動プレイは評価スクリプトと同じものを使う（interface から experiments への依存はこの入口だけ）
-        from experiments.evaluate import evaluate
         print(evaluate(args.agent, args.challenges, args.seed, args.max_battles).format())
 
 
