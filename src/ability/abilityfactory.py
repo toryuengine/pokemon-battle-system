@@ -1,3 +1,5 @@
+from typing import Optional
+
 from ability.base_ability import BaseAbility
 from ability.ability_000 import Overgrow
 from ability.ability_001 import Blaze
@@ -191,8 +193,12 @@ _ABILITY_CLASSES = {
 
 # 特性IDから特性クラスのインスタンスを生成する。特性ごとに状態（もらいびの発動済み等）を持つため、
 # ポケモンごとに別々のインスタンスを作る
-def create_ability(ability_id: int) -> BaseAbility:
+# ability_idがNoneなら「特性なし」を返す（特性なしの相手にへんしんしたとき）
+def create_ability(ability_id: Optional[int]) -> BaseAbility:
+    if ability_id is None:
+        return BaseAbility()
     ability_class = _ABILITY_CLASSES.get(ability_id)
     if ability_class is None:
-        return BaseAbility(ability_id)
+        # 効果の無い特性を黙って返すと、データを足したときの実装漏れに気付けない
+        raise ValueError(f"ability {ability_id!r} is not implemented")
     return ability_class()

@@ -1,3 +1,4 @@
+import hashlib
 import random
 
 import pytest
@@ -148,6 +149,50 @@ def test_every_set_can_be_created():
         for indivisual_id in range(len(entry["indivisual"])):
             pokemon = Pokemon(pokemon_id, indivisual_id, level=50, iv=31, rng=rng)
             assert len(pokemon.moves) == 4
+
+
+# 種族のデータにある特性は、どれを引いても実装がある（上のテストは、特性を1つしか引かない）
+def test_every_species_ability_is_implemented():
+    for entry in load_pokemon_data():
+        for ability_id in entry["ability"]:
+            assert create_ability(ability_id).id == ability_id, entry["name"]
+
+
+# 実装の無いIDは、効果の無い技・特性・持ち物として黙って動かさず、エラーにする
+@pytest.mark.parametrize("create, load", [
+    (create_move, load_move_data), (create_ability, load_ability_data), (create_item, load_item_data)])
+def test_unknown_id_raises(create, load):
+    with pytest.raises(ValueError):
+        create(len(load()))
+
+
+# ---- IDの決まり（CLAUDE.md 3.5節）：一度付けたIDは変えず、新しいものは末尾に足す ----
+
+# (IDを固定した数, その名前をID順に並べたもののハッシュ)。末尾に足しただけなら変わらない。
+# これが落ちたら、既存のIDが変わっている（コードのファイル番号・ID定数とずれる）ので、データの方を直す。
+# 表記の誤りを直しただけのときと、足した分も固定するときだけ、ここの値を更新する
+FROZEN_IDS = {
+    "move": (274, "f34d227f5bf3559d"),
+    "item": (56, "d9f0824d65951a59"),
+    "ability": (92, "9775a903f1796ef5"),
+    "species": (150, "a0352f12df69d4d4"),
+}
+
+
+@pytest.mark.parametrize("kind", sorted(FROZEN_IDS))
+def test_ids_are_not_renumbered(kind):
+    if kind == "species":
+        names = [entry["name"] for entry in load_pokemon_data()]
+    else:
+        data = {"move": load_move_data, "item": load_item_data, "ability": load_ability_data}[kind]()
+        # IDは0からの続き番号
+        assert sorted(map(int, data)) == list(range(len(data)))
+        names = []
+        for number in range(len(data)):
+            value = data[str(number)]
+            names.append(value["name"] if kind == "move" else value)
+    count, expected = FROZEN_IDS[kind]
+    assert hashlib.sha256("\n".join(names[:count]).encode()).hexdigest()[:16] == expected
 
 
 # ---- コード中に書いているID（データのIDを振り直したときにずれていないか） ----

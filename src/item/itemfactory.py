@@ -80,5 +80,6 @@ _ITEM_CLASSES = {
 def create_item(item_id: int) -> BaseItem:
     item_class = _ITEM_CLASSES.get(item_id)
     if item_class is None:
-        return BaseItem(item_id)
+        # 効果の無い持ち物を黙って返すと、データを足したときの実装漏れに気付けない
+        raise ValueError(f"item {item_id!r} is not implemented")
     return item_class(item_id)
