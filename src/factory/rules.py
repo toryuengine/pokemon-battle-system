@@ -6,7 +6,7 @@
 周は1始まりの「周の番号」（1周目=1）で扱う。readpokemondata.load_round_pool は0始まりなので、
 変換は round_pool_index で行う。
 """
-from typing import Optional
+from typing import Optional, Tuple
 
 # 1周の戦数
 BATTLES_PER_ROUND = 7
@@ -106,6 +106,24 @@ def hint_kind(round_number: int) -> str:
     if round_number == 4:
         return HINT_LEAD_MOVE
     return HINT_MOST_COMMON_TYPE
+
+
+# 相手トレーナーの思考のフラグ（どの判定で技を選ぶか。中身は trainer_ai_moves.py）
+# 値はプラチナの解析（battle_factory_helpers.c の BattleFactory_GetAIMask）による
+TRAINER_AI_BASIC = "basic"              # 効果が無い・意味が無い技を避ける
+TRAINER_AI_EVAL_ATTACK = "eval_attack"  # ダメージの大きい技・倒せる技を選ぶ
+TRAINER_AI_EXPERT = "expert"            # 技ごとの細かい判断
+
+
+# 今の周の番号（相手の手持ちの周ではない）→ 相手トレーナーのフラグ。無ければ技をランダムに選ぶ
+def trainer_ai_flags(round_number: int, is_nejiki: bool = False) -> Tuple[str, ...]:
+    if round_number < 1:
+        raise ValueError(f"round_number must be 1 or more: {round_number}")
+    if is_nejiki or round_number >= 5:
+        return TRAINER_AI_BASIC, TRAINER_AI_EVAL_ATTACK, TRAINER_AI_EXPERT
+    if round_number >= 3:
+        return (TRAINER_AI_BASIC,)
+    return ()
 
 
 # 6.4 相手トレーナーの番号。原作では、対戦ごとにトレーナーを1人選び、そのトレーナーの番号で手持ちの周（構成・個体値）が決まる。

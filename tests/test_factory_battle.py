@@ -1,4 +1,5 @@
 """ファクトリーの1戦（src/factory/battle_runner.py）と、Agent に渡す観測のテスト。"""
+import dataclasses
 import random
 
 import pytest
@@ -6,9 +7,11 @@ import pytest
 from agents.random_agent import RandomAgent
 from battlelogic.battle import Battle
 from factory.battle_runner import AgentSide, run_factory_battle, visible_hp_ratio
+from factory import rules
 from factory.generation import make_factory_pokemon
 from factory.hint import make_hint
 from factory.observation import ACTION_MOVE, ACTION_SWITCH, FactoryContext, TurnAction
+from factory.trainer_ai_moves import make_move_policy
 from item.itemfactory import create_item
 from move.struggle import Struggle
 from readpokemondata import load_item_data, load_pokemon_data
@@ -331,3 +334,20 @@ def test_agent_is_not_asked_while_recharging():
     assert all(m.current_pp == m.pp for m in pokemon.moves)
     battle.choose_switch(trainer)
     assert len(agent.observations) == 1
+
+
+# 標準の相手は、今の周のフラグで技を選ぶ（1・2周目はランダム、ネジキは3周目でも全部のフラグを持つ）
+@pytest.mark.parametrize("round_number, is_nejiki", [(1, False), (3, False), (3, True), (5, False)])
+def test_default_opponent_uses_trainer_ai_flags(monkeypatch, round_number, is_nejiki):
+    used = []
+
+    def record_flags(flags):
+        used.append(flags)
+        return make_move_policy(flags)
+
+    monkeypatch.setattr("factory.trainer_ai_moves.make_move_policy", record_flags)
+    rng = random.Random(0)
+    team = [make_factory_pokemon(index, 0, 31, rng) for index in range(3)]
+    context = dataclasses.replace(CONTEXT, round_number=round_number, is_nejiki=is_nejiki)
+    run_factory_battle(team, RandomAgent(rng), team, context, None, rng)
+    assert used == [rules.trainer_ai_flags(round_number, is_nejiki)]

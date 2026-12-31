@@ -14,7 +14,7 @@ from typing import Dict, List, Optional, Sequence
 from battlelogic.battle import Battle
 from battlelogic.volatile import get_volatile_names
 from factory.generation import FactoryPokemon
-from factory import trainer_ai
+from factory import rules, trainer_ai, trainer_ai_moves
 from factory.hint import Hint
 from battlelogic.events import BattleEvent
 from factory.observation import (ACTION_SWITCH, HP_BAR_STEPS, OWNER_OPPONENT, OWNER_OWN, BattleEndObservation, FactoryContext,
@@ -271,7 +271,7 @@ class FactoryBattleResult:
 
 
 # プレイヤー（side 1）と相手（side 2）で1戦行う。チームは先発から順に並べて渡す。
-# opponent_agentがNoneなら、相手は原作の相手トレーナーの思考で交代する（trainer_ai。技はまだランダム）
+# opponent_agentがNoneなら、相手は原作の相手トレーナーの思考で戦う（交代は trainer_ai、技は trainer_ai_moves）
 # 引き分け（同時全滅）とターン上限は、プレイヤーの負けとして扱う（仕様書10節）
 def run_factory_battle(player_team: Sequence[FactoryPokemon], player_agent,
                        opponent_team: Sequence[FactoryPokemon], context: FactoryContext, hint: Optional[Hint],
@@ -280,7 +280,9 @@ def run_factory_battle(player_team: Sequence[FactoryPokemon], player_agent,
     player = player_side.make_trainer()
     opponent_side = None
     if opponent_agent is None:
+        flags = rules.trainer_ai_flags(context.round_number, context.is_nejiki)
         opponent = Trainer([spec.build() for spec in opponent_team], switch_policy=trainer_ai.choose_switch,
+                           move_policy=trainer_ai_moves.make_move_policy(flags),
                            replacement_policy=trainer_ai.choose_replacement)
     else:
         opponent_side = AgentSide(opponent_agent, 2, opponent_team, context, None)
