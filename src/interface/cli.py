@@ -1,6 +1,7 @@
 """バトルファクトリーのCLI。進め方は3つあり、どれも同じ FactoryChallenge の上で Agent だけを差し替える（CLAUDE.md 4節）。
 
     cd src
+    python main.py                                                     人間が遊ぶ（下のplayと同じ。main.py）
     python -m interface.cli play  [--seed N] [--advisor random]       人間が遊ぶ（advisorを付けるとAIの助言を表示）
     python -m interface.cli watch [--agent random] [--seed N] [--pause]  AIの挑戦を表示しながら見る
     python -m interface.cli auto  [--agent random] [--challenges N] [--seed N]  AIに表示なしで多数回挑戦させて成績を出す
@@ -10,7 +11,7 @@ auto は experiments/evaluate.py と同じ処理（学習・比較用の自動�
 """
 import argparse
 import random
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 
 from agents.registry import AGENTS, make_agent
 from factory import rules
@@ -81,7 +82,8 @@ def watch(agent_name: str, seed: Optional[int], max_battles: Optional[int], paus
         output_fn("")
 
 
-def main():
+# argumentsを省くと、コマンドラインの引数を使う
+def main(arguments: Optional[Sequence[str]] = None):
     # 自動プレイは評価スクリプトと同じものを使う（interface から experiments への依存はこの入口だけ）
     from experiments.evaluate import evaluate, positive_int
 
@@ -104,7 +106,7 @@ def main():
     auto_parser.add_argument("--seed", type=int, default=0)
     auto_parser.add_argument("--max-battles", type=positive_int, default=None, help="1回の挑戦を打ち切る戦数")
 
-    args = parser.parse_args()
+    args = parser.parse_args(arguments)
     if args.mode == "play":
         play(args.seed, args.advisor)
     elif args.mode == "watch":

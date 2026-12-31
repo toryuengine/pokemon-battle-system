@@ -179,7 +179,7 @@ AI同士を比べるときの共通の物差し。
 
 ```
 cd src
-python main.py
-python -m interface.cli play      # ファクトリーを遊ぶ（watch・auto もある。README の「CLIについて」）
+python main.py                    # ファクトリーを遊ぶ（python -m interface.cli play と同じ）
+python -m interface.cli watch     # AIの挑戦を見る（auto もある。README の「CLIについて」）
 ```
 （`src/` をカレントにして実行する前提の import になっている）

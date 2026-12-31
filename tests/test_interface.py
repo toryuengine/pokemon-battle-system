@@ -1,5 +1,9 @@
 """ユーザーが触る部分（src/interface/）と、そのために足した観測（見える出来事）・進行（play_next）のテスト。"""
+import os
 import random
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -316,3 +320,19 @@ def test_play_can_be_stopped(error):
     output = []
     cli.play(0, None, input_fn=input_fn, output_fn=output.append)
     assert output[-1] == "やめました（連勝 0・BP 0）"
+
+
+# python main.py は、何も指定しなければファクトリーを遊ぶ画面になり、cli と同じ引数も使える
+def test_main_script_starts_play():
+    script = Path(__file__).resolve().parent.parent / "src" / "main.py"
+
+    def run(*arguments):
+        return subprocess.run([sys.executable, str(script), *arguments], input="q\n", capture_output=True, text=True,
+                              encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "utf-8"}, timeout=60)
+
+    result = run()
+    assert result.returncode == 0, result.stderr
+    assert "=== レンタル" in result.stdout and "やめました" in result.stdout
+    result = run("watch", "--seed", "1", "--max-battles", "1")
+    assert result.returncode == 0, result.stderr
+    assert "観戦: agent=random seed=1" in result.stdout
