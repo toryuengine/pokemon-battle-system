@@ -8,7 +8,9 @@ from collections import Counter
 import pytest
 
 from battlelogic.battle import Battle
+from battlelogic.damage import calculate_damage
 from factory import rules
+from factory.trainer_ai import estimate_damage
 from factory.trainer_ai_moves import make_move_policy, score_move
 from readpokemondata import load_move_data
 from test_battle import ability_id_of, item_id_of, make, move_id_of
@@ -259,3 +261,98 @@ def test_every_move_can_be_scored():
     for data in load_move_data().values():
         for player in ("カビゴン", "ゲンガー", "エアームド"):
             assert -30 <= delta(make_battle(data["name"], player=player)) <= 3
+
+
+# ---- EvalAttack ----
+
+EVAL_ATTACK = (rules.TRAINER_AI_EVAL_ATTACK,)
+
+
+# EvalAttackだけで点数を付け、1番目の技の増減ごとの割合を数える
+def eval_rates(battle, times=4000):
+    counts = Counter()
+    for _ in range(times):
+        counts[score_move(battle, battle.trainer2, battle.pokemon2.moves[0], EVAL_ATTACK) - 100] += 1
+    return {value: count / times for value, count in counts.items()}
+
+
+# ダメージが一番大きい技でなければ1点減らす。変化技・ダメージを比べない技は減らさない
+@pytest.mark.parametrize("move_names, expected", [
+    (("のしかかり", "おどろかす", "かわらわり"), -1), (("かわらわり", "おどろかす"), 0), (("つるぎのまい", "かわらわり"), 0),
+    (("はかいこうせん", "かわらわり"), 0), (("のしかかり", "はかいこうせん"), 0)])
+def test_highest_damage(move_names, expected):
+    assert eval_rates(make_battle(*move_names), 50) == {expected: 1.0}
+
+
+# 倒せる技は+4、先制技なら+6。一番大きいダメージでなくてもよい。HPちょうどのダメージでも倒せる
+def test_kill_bonus():
+    battle = make_battle("のしかかり", "かわらわり")
+    damage = estimate_damage(battle, battle.pokemon2, battle.pokemon1, battle.pokemon2.moves[0])
+    battle.pokemon1.current_status.current_hp = damage
+    assert eval_rates(battle, 50) == {4: 1.0}
+    battle.pokemon1.current_status.current_hp = damage + 1
+    assert eval_rates(battle, 50) == {-1: 1.0}
+    battle = make_battle("でんこうせっか", "かわらわり")
+    battle.pokemon1.current_status.current_hp = 1
+    assert eval_rates(battle, 50) == {6: 1.0}
+
+
+# みらいよちは、倒せるときに約1/3で+4。だいばくはつは、倒せるかどうかを考えない
+def test_kill_bonus_exceptions():
+    battle = make_battle("みらいよち")
+    battle.pokemon1.current_status.current_hp = 1
+    assert eval_rates(battle)[4] == pytest.approx(86 / 256, abs=0.04)
+    battle = make_battle("だいばくはつ")
+    battle.pokemon1.current_status.current_hp = 1
+    assert eval_rates(battle)[-2] == pytest.approx(205 / 256, abs=0.04)
+
+
+# 4倍の相性なら、約69%で+2。たつじんのおびを持っていると、4倍だと気付かない
+def test_quadruple_bonus():
+    battle = make_battle("れいとうビーム", player="カイリュー")
+    assert eval_rates(battle)[2] == pytest.approx(176 / 256, abs=0.04)
+    battle.pokemon2.item = create_item(item_id_of("たつじんのおび"))
+    assert eval_rates(battle, 200) == {0: 1.0}
+    # タイプ一致（1.5倍）は戻して比べる
+    battle = make_battle("れいとうビーム", player="カイリュー", ai="ユキメノコ")
+    battle.pokemon1.current_status.current_hp = 9999  # 倒せる技の加点にならないように
+    assert eval_rates(battle)[2] == pytest.approx(176 / 256, abs=0.04)
+
+
+# てきおうりょくのタイプ一致は、2倍の相性を4倍だと思う
+def test_adaptability_looks_quadruple():
+    battle = make_battle("のしかかり", player="カビゴン", ai_ability="てきおうりょく")
+    assert eval_rates(battle, 200) == {0: 1.0}
+    battle = make_battle("10まんボルト", player="ギャラドス", ai="ライチュウ", ai_ability="てきおうりょく")
+    battle.pokemon1.type2 = None
+    battle.pokemon1.current_status.current_hp = 9999  # 倒せる技の加点にならないように
+    assert eval_rates(battle)[2] == pytest.approx(176 / 256, abs=0.04)
+
+
+# ダメージの見積もり：無効なら0、くさむすびは相手の重さで変わる、ウェザーボールは天候が変わってもノーマル・威力50のまま
+def test_estimate_damage():
+    battle = make_battle("のしかかり", "くさむすび", "ウェザーボール", player="ゲンガー")
+    normal, grass_knot, weather_ball = battle.pokemon2.moves
+    assert estimate_damage(battle, battle.pokemon2, battle.pokemon1, normal) == 0
+    battle = make_battle("くさむすび", "ウェザーボール")
+    me, foe = battle.pokemon2, battle.pokemon1
+    heavy = estimate_damage(battle, me, foe, me.moves[0])
+    foe.weight = 5
+    assert estimate_damage(battle, me, foe, me.moves[0]) < heavy
+    before = estimate_damage(battle, me, foe, me.moves[1])
+    battle.weather = "sun"
+    me.moves[1].prepare_for_use(battle, me, foe)
+    assert estimate_damage(battle, me, foe, me.moves[1]) == before
+
+
+# 見積もりは、急所無し・乱数最大の本当のダメージと同じになる（いのちのたま等の無いとき）
+# 片方のタイプにだけ2倍・もう片方に半減の相手は、切り捨ての順番が対戦エンジンと違い1ずれることがあるので使わない
+@pytest.mark.parametrize("player", ["カビゴン", "ギャラドス", "ドサイドン"])
+def test_estimate_matches_real_damage(player):
+    battle = make_battle("のしかかり", "10まんボルト", "れいとうビーム", "かわらわり", player=player, ai="ライチュウ")
+    me, foe = battle.pokemon2, battle.pokemon1
+    for move in me.moves:
+        damages = []
+        for seed in range(200):
+            damages.append(calculate_damage(me, foe, move, is_critical=False, battle=battle, rng=random.Random(seed)))
+        assert estimate_damage(battle, me, foe, move) == max(damages)
