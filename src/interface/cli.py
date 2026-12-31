@@ -62,10 +62,11 @@ def play(seed: Optional[int], advisor_name: Optional[str], input_fn=input, outpu
             run_challenge(challenge, output_fn)
             if input_fn("もう一度挑戦しますか？ (y/N) > ").strip().lower() != "y":
                 break
-    except QuitGame:
+    except (QuitGame, EOFError, KeyboardInterrupt) as reason:
+        # Ctrl-C・入力の終わりは、入力待ちの行の途中で抜けるので、先に改行する
+        if not isinstance(reason, QuitGame):
+            output_fn("")
         output_fn(f"やめました（連勝 {challenge.state.win_streak}・BP {challenge.state.bp}）")
-    except EOFError:
-        output_fn("")
 
 
 def watch(agent_name: str, seed: Optional[int], max_battles: Optional[int], pause: bool,
