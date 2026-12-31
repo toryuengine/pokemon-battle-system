@@ -1,23 +1,13 @@
-from battlelogic.battle import Battle
-from pokemon import Pokemon
+"""バトルファクトリーを遊ぶ入口。
 
+    cd src
+    python main.py                    人間が遊ぶ（python main.py play と同じ）
+    python main.py watch --seed 3     AIの挑戦を見る等、interface/cli.py と同じ引数も使える
+"""
+import sys
 
-def main():
-    winrate = {}
-
-    for i in range(10000):
-        pokemon1 = Pokemon(1, 2)
-        pokemon2 = Pokemon(3, 0)
-        battle = Battle(pokemon1, pokemon2)
-
-        battle.start_battle()
-
-        winner = battle.get_winner()
-        winner_name = winner.name if winner is not None else "引き分け"
-        winrate[winner_name] = winrate.get(winner_name, 0) + 1
-
-    print(winrate)
-
+from interface.cli import main
 
 if __name__ == "__main__":
-    main()
+    # 何も指定しなければ遊ぶ
+    main(sys.argv[1:] or ["play"])
