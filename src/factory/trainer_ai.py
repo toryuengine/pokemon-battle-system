@@ -9,7 +9,7 @@ HGSS のソースは確かめていない。
 Agent の観測を通さず、エンジンの口（Trainer の switch_policy・replacement_policy）で Battle を直接受け取る。
 プレイヤーの控え・プレイヤーがこのターンに選んだ行動は、原作でも見ていないので、ここでも見ない。
 
-技の選び方はまだ原作に合わせていない（全部の周でランダム。1・2周目は原作もランダム）。
+技の選び方は trainer_ai_moves.py にある。
 """
 from typing import List, Optional
 
