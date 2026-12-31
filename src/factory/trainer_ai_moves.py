@@ -6,7 +6,8 @@ HGSS のソースは確かめていない。
 4つの技にそれぞれ100点を付け、相手が持つ「フラグ」ごとの判定で加点・減点して、一番点数の高い技を選ぶ（同点ならランダム）。
 どの周の相手がどのフラグを持つかは rules.trainer_ai_flags にある。
 - Basic: 効果が無い・意味が無い技を減点する（_score_basic。script.s の Basic_Main）
-- EvalAttack・Expert: まだ実装していない（Issue 75）。フラグがあっても点数は変わらない
+- EvalAttack: 倒せる技に加点し、ダメージが一番大きくない技を減点する（_score_eval_attack。EvalAttack_Main）
+- Expert: まだ実装していない（Issue 75）。フラグがあっても点数は変わらない
 
 原作の思考は、プレイヤーの特性を「画面で判明していれば本物、まだなら、その種族が持ちうる特性のどれか」と思い込む。
 一方、タイプ相性の判定（ふゆうを含む）・素早さ・持ち物は、本物を見ている。
@@ -17,7 +18,7 @@ from battlelogic.battle import Battle
 from battlelogic.type_chart import resolve_type_id
 from factory import rules
 from factory.trainer_ai import ABILITY_ARENA_TRAP, ABILITY_VOLT_ABSORB, ABILITY_WATER_ABSORB, ABILITY_FLASH_FIRE, FLOATING, \
-    INEFFECTIVE, STAGE_NAMES, WEATHER_BALL_ID, _field_effectiveness
+    INEFFECTIVE, STAGE_NAMES, WEATHER_BALL_ID, _field_effectiveness, estimate_damage
 from move.base_move import BaseMove
 from pokemon import Pokemon
 from readpokemondata import load_pokemon_data
@@ -59,6 +60,8 @@ ABILITY_VITAL_SPIRIT = 91
 
 THUNDER_WAVE_ID = 105
 SWALLOW_ID = 179
+EXPLOSION_ID = 137
+FUTURE_SIGHT_ID = 201
 TOXIC_ORB_ID = 36
 
 # 技1つの最初の点数
@@ -88,12 +91,25 @@ ABSORBED_TYPES = {
     ABILITY_LEVITATE: "じめん",
 }
 
+# 必ず先に行動できる技のうち、倒せるときにさらに加点する技：でんこうせっか・アクアジェット・こおりのつぶて・しんくうは・かげうち・
+# バレットパンチ・しんそく（ねこだまし・ふいうちは入らない）
+PRIORITY_ATTACKS = frozenset((49, 80, 189, 220, 223, 230, 265))
+# 失敗しやすい・代償が大きいので、ダメージでは比べず、減点することが多い技：だいばくはつ・きあいパンチ・ふいうち
+RISKY_ATTACKS = frozenset((EXPLOSION_ID, 33, 144))
+
+# 相性を数で表すときの、等倍の値（TYPE_MULTI_BASE_DAMAGE）と、4倍の値
+EFFECTIVENESS_BASE = 40
+EFFECTIVENESS_QUADRUPLE = 160
+
+# 原作の抽選は、0〜255の乱数で行う
+RANDOM_RANGE = 256
+
 SPEED_FASTER = "faster"
 SPEED_SLOWER = "slower"
 SPEED_TIE = "tie"
 
 
-# 1つの技の点数を付けている間、相手トレーナーから見える対戦の様子。
+# 技の点数を付けている間、相手トレーナーから見える対戦の様子。moveは今点数を付けている技。
 # me が相手トレーナーの場の個体、foe がプレイヤーの場の個体（原作の AI_BATTLER_ATTACKER と AI_BATTLER_DEFENDER）
 class _View:
     def __init__(self, battle: Battle, trainer: Trainer, move: BaseMove):
@@ -108,6 +124,21 @@ class _View:
         self.my_stages = battle.get_stages(self.me)
         self.foe_stages = battle.get_stages(self.foe)
         self.my_ability: int = battle.get_ability(self.me).id
+        self._damages: Optional[Dict[int, int]] = None
+
+    # 256分のthresholdの確率でTrue（AICmd_IfRandomLessThan）
+    def roll_under(self, threshold: int) -> bool:
+        return self.battle.rng.randrange(RANDOM_RANGE) < threshold
+
+    # 覚えている技のダメージの見積もり（技のID → ダメージ。比べない技は0）。技を選ぶ間は変わらないので1回だけ計算する
+    # PPが無い・出せない技も入る（原作でも、出せない技とも比べている）
+    def get_damages(self) -> Dict[int, int]:
+        if self._damages is None:
+            self._damages = {}
+            for move in self.me.moves:
+                damage = estimate_damage(self.battle, self.me, self.foe, move) if _compares_damage(move) else 0
+                self._damages[move.id] = damage
+        return self._damages
 
     # プレイヤーの場の個体の特性だと思っているもの（AICmd_LoadBattlerAbility）。いえきで消されていればNone
     # 判明していなければ、種族が持ちうる特性から選ぶ。2つあるときは調べるたびにコインを投げ直す
@@ -145,6 +176,15 @@ class _View:
     def is_immune(self) -> bool:
         flags, _ = _field_effectiveness(self.battle, self.move, self.me, self.foe)
         return INEFFECTIVE in flags or FLOATING in flags
+
+    # 4倍の相性か（AICmd_IfMoveEffectivenessEquals の TYPE_MULTI_QUADRUPLE_DAMAGE）
+    # タイプ一致（1.5倍）は戻してから比べる。たつじんのおび・フィルター等の倍率は戻していないので、4倍でも4倍と思わなくなり、
+    # てきおうりょくのタイプ一致（2倍）は、2倍の相性を4倍だと思う（原作のバグ）
+    def is_quadruple(self) -> bool:
+        flags, value = _field_effectiveness(self.battle, self.move, self.me, self.foe, EFFECTIVENESS_BASE)
+        if INEFFECTIVE in flags or FLOATING in flags:
+            return False
+        return value in (EFFECTIVENESS_QUADRUPLE, EFFECTIVENESS_QUADRUPLE * 3 // 2)
 
     # HPの割合（%。端数切り捨て）
     def my_hp_percent(self) -> int:
@@ -703,13 +743,40 @@ def _score_basic(view: _View) -> int:
     return check(view) if check is not None else 0
 
 
+# ---- EvalAttack：倒せる技・ダメージの大きい技を選ぶ ----
+
+# EvalAttack の点数の増減（EvalAttack_Main）。ダメージは乱数が最大のときで比べる
+def _score_eval_attack(view: _View) -> int:
+    move = view.move
+    if _compares_damage(move):
+        damages = view.get_damages()
+        if view.foe_status.current_hp <= damages[move.id]:
+            # みらいよちは、倒せても1/3しか加点しない
+            if move.id == FUTURE_SIGHT_ID and view.roll_under(170):
+                return 0
+            return 6 if move.id in PRIORITY_ATTACKS else 4
+        if max(damages.values()) > damages[move.id]:
+            return -1
+
+    score = 0
+    if move.id in RISKY_ATTACKS and not view.roll_under(51):
+        score -= 2
+    if view.is_quadruple() and not view.roll_under(80):
+        score += 2
+    return score
+
+
 # フラグ → 点数の増減を返す関数。原作と同じ順に足していく（無いフラグはまだ実装していない）
-_SCORERS = ((rules.TRAINER_AI_BASIC, _score_basic),)
+_SCORERS = ((rules.TRAINER_AI_BASIC, _score_basic), (rules.TRAINER_AI_EVAL_ATTACK, _score_eval_attack))
 
 
-# flagsを持つ相手が、moveに付ける点数。0より小さくはならない
+# flagsを持つ相手が、moveに付ける点数
 def score_move(battle: Battle, trainer: Trainer, move: BaseMove, flags: Iterable[str]) -> int:
-    view = _View(battle, trainer, move)
+    return _score_with_view(_View(battle, trainer, move), flags)
+
+
+# view.moveに付ける点数。0より小さくはならない
+def _score_with_view(view: _View, flags: Iterable[str]) -> int:
     score = INITIAL_SCORE
     for flag, scorer in _SCORERS:
         if flag in flags:
@@ -726,8 +793,10 @@ def make_move_policy(flags: Iterable[str]) -> Optional[Callable[[Battle, Trainer
 
     def choose_move(battle: Battle, trainer: Trainer, usable_moves: List[BaseMove]) -> BaseMove:
         best_score, best_moves = -1, []
+        view = _View(battle, trainer, usable_moves[0])
         for move in usable_moves:
-            score = score_move(battle, trainer, move, flags)
+            view.move = move
+            score = _score_with_view(view, flags)
             if score > best_score:
                 best_score, best_moves = score, [move]
             elif score == best_score:

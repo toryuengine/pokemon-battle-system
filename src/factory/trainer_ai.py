@@ -34,6 +34,8 @@ ABSORB_ABILITIES = {"ほのお": ABILITY_FLASH_FIRE, "みず": ABILITY_WATER_ABS
 STRUGGLE_ID = -1
 TYPE_ID_NONE = -1
 WEATHER_BALL_ID = 242
+# くさむすび・ジャイロボール
+WEIGHT_OR_SPEED_POWER_IDS = (70, 129)
 WEATHER_BALL_TYPES = {"sun": "ほのお", "rain": "みず", "sandstorm": "いわ", "hail": "こおり"}
 
 # 相性の判定結果（原作の MOVE_STATUS_*）。1つの技に複数付くことがある（下の _add_type_flags）
@@ -123,9 +125,12 @@ def _party_effectiveness(battle: Battle, move: BaseMove, attacker: Pokemon, defe
 
 # 場の個体（attacker_abilityの持ち主）が場の相手に技を出すときの相性と、相性を掛けた後のダメージ（BattleSystem_ApplyTypeChart）
 # こちらは、変化技に「ばつぐん」「いまひとつ」が付かない（「効果なし」は付く）
-def _field_effectiveness(battle: Battle, move: BaseMove, attacker: Pokemon, defender: Pokemon, damage: int = 0):
+# move_typeを渡すと、技のタイプの代わりに使う
+def _field_effectiveness(battle: Battle, move: BaseMove, attacker: Pokemon, defender: Pokemon, damage: int = 0,
+                         move_type: Optional[int] = None):
     flags = set()
-    move_type = _move_type_id(battle, move)
+    if move_type is None:
+        move_type = _move_type_id(battle, move)
     attacker_ability = battle.get_ability(attacker)
     defender_ability = battle.get_target_ability(defender, attacker)
 
@@ -371,6 +376,31 @@ def choose_replacement(battle: Battle, trainer: Trainer, candidates: List[int], 
     return picked if picked is not None else candidates[0]
 
 
+# タイプ一致・相性を掛ける前までのダメージ（BattleSystem_CalcMoveDamage）
+def _base_damage(battle: Battle, attacker: Pokemon, defender: Pokemon, move: BaseMove, power: int) -> int:
+    return calculate_base_damage(
+        attacker, defender, move, power, battle.get_effective_weather(),
+        battle.is_screen_active(defender, move) and move.id != BRICK_BREAK_ID,
+        battle.get_stages(attacker), battle.get_stages(defender),
+        battle.get_ability(attacker), battle.get_target_ability(defender, attacker))
+
+
+# 場の個体が場の相手にmoveを出したときの、急所・乱数・いのちのたま等を考えないダメージの見積もり（TrainerAI_CalcDamage）
+# 威力が状況で変わる技のうち、くさむすび・ジャイロボールは今の状況の威力を使う。それ以外（しおみず・からげんき・しっぺがえし・
+# 連続攻撃等）は、技のデータの威力のまま。ウェザーボールは、天候が変わってもノーマル・威力50だと思っている
+def estimate_damage(battle: Battle, attacker: Pokemon, defender: Pokemon, move: BaseMove) -> int:
+    power, move_type = move.power, None
+    if move.id in WEIGHT_OR_SPEED_POWER_IDS:
+        power = move.get_power(battle, attacker, defender)
+    elif move.id == WEATHER_BALL_ID:
+        # 出したことのあるウェザーボールはタイプが変わっているので、元のタイプで計算し直す
+        move = create_move(WEATHER_BALL_ID)
+        move_type = TYPE_ID_NORMAL
+    damage = _base_damage(battle, attacker, defender, move, power)
+    flags, damage = _field_effectiveness(battle, move, attacker, defender, damage, move_type)
+    return 0 if INEFFECTIVE in flags or FLOATING in flags else damage
+
+
 # attackerがmoveを出したときの、急所・乱数・いのちのたま等を考えないダメージを1バイトにしたもの
 def _score_move_damage(battle: Battle, attacker: Pokemon, defender: Pokemon, move: BaseMove) -> int:
     # 変化技は威力0なので、式の最後の+2だけが残る
@@ -378,11 +408,7 @@ def _score_move_damage(battle: Battle, attacker: Pokemon, defender: Pokemon, mov
     if move.power:
         # ウェザーボールのタイプは天候で決まる（moveは実際に出す技のインスタンスだが、出すときに決め直される）
         move.prepare_for_use(battle, attacker, defender)
-        damage = calculate_base_damage(
-            attacker, defender, move, move.power, battle.get_effective_weather(),
-            battle.is_screen_active(defender, move) and move.id != BRICK_BREAK_ID,
-            battle.get_stages(attacker), battle.get_stages(defender),
-            battle.get_ability(attacker), battle.get_target_ability(defender, attacker))
+        damage = _base_damage(battle, attacker, defender, move, move.power)
     flags, damage = _field_effectiveness(battle, move, attacker, defender, damage % SCORE_MODULO)
     if INEFFECTIVE in flags or FLOATING in flags:
         return 0
