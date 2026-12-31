@@ -104,6 +104,7 @@ class FactoryChallenge:
             raise ValueError(f"choose_rentals returned {chosen!r}")
         state.player_team = [candidates[index] for index in chosen]
         state.rent_trade_count += 1
+        state.has_rented = True
 
     # 次の対戦を行う。並び順 → 対戦 → 進行状態の更新（相手はレンタル・交換の前に決まっている）
     def play_battle(self) -> BattleRecord:
@@ -129,6 +130,7 @@ class FactoryChallenge:
                               list(state.player_team), list(opponent_team), hint)
         state.last_opponent_team = list(opponent_team)
         state.next_opponent_team = []
+        state.has_rented = False
         if not result.won:
             return record
 
@@ -165,7 +167,7 @@ class FactoryChallenge:
     # on_battle_endを渡すと、対戦が終わって連勝・BPを更新した直後（交換を聞く前）に、その戦の記録を渡して呼ぶ
     def play_next(self, on_battle_end: Optional[Callable[[BattleRecord], None]] = None) -> BattleRecord:
         state = self.state
-        if state.battle_in_round == 1:
+        if state.battle_in_round == 1 and not state.has_rented:
             self.rent()
         battle_in_round = state.battle_in_round
         record = self.play_battle()

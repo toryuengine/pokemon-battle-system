@@ -21,6 +21,8 @@ class FactoryState:
     round_trainers: List[Union[int, str]] = field(default_factory=list)
     # 次に戦う相手のチーム。レンタル・交換の前に決まり、ヒントもその時点で出る
     next_opponent_team: List[FactoryPokemon] = field(default_factory=list)
+    # 今の周のレンタルを済ませて、まだ第1戦を戦っていないか（そこで中断しても、レンタルをやり直さずに再開するため）
+    has_rented: bool = False
     prints: Dict[str, bool] = field(default_factory=lambda: {"silver": False, "gold": False})
     bp: int = 0
 
@@ -47,3 +49,4 @@ class FactoryState:
         self.last_opponent_team = []
         self.round_trainers = []
         self.next_opponent_team = []
+        self.has_rented = False
