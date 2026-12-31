@@ -60,7 +60,7 @@
 - ✅ `FactoryAgent`（`agents/base.py`。レンタル・並び順・ターンの行動・瀕死時等の交代先・交換）と `RandomAgent`、観測（`factory/observation.py`。相手は見えた情報だけ）（2026-10-20）
 - ✅ `experiments/evaluate.py` でランダム Agent の平均連勝数を出せる（2026-10-20）
 - ✅ 観測に、特性・持ち物が発動して判明したこと（いかく・たべのこし等）を足した（`OpponentPokemonView.revealed_ability_id`・`revealed_item_id`。2026-10-21）
-- 推測で決めた細かい仕様（相手の周をチーム単位で決める等）は README の「推測で決めた細かい仕様」にある。原作の資料で確かめられたら直す
+- ✅ 推測で決めていたルール（相手の周・除く種族と持ち物・ヒントの出る時点等）を、プラチナの解析（pret/pokeplatinum）で確かめて直した（2026-12-31。`docs/factory-internals.md`）。残りの推測は README の「推測で決めた細かい仕様」にある
 
 **C2. フェーズ2：ユーザーが遊べる形（`src/interface/`）**
 - ✅ 人間用の `FactoryAgent`（`interface/human_agent.py`）と、1戦ずつ進める画面（`interface/cli.py` の `play`。`FactoryChallenge.play_next`）。助言の表示（`--advisor`）、AIの観戦（`watch`）、自動プレイの入口（`auto`）。観測に見える出来事（`TurnObservation.new_events`）と `FactoryAgent.on_battle_end` を足した（2026-10-20）
@@ -68,7 +68,6 @@
 
 **D. 後回し・気づいている問題**
 - ✅ README の「既知のバグ」（ターン終了時の処理・瀕死の交代のタイミング等）と「⚠️ 本編と違う箇所」の技、体重のデータは2026-10-09に直した（再現テストは `tests/test_battle.py`）
-- README の「既知のバグ」の「まだ残っている問題」（ターン終了時の処理の途中で全滅したときの扱い）
 - README の「📦 足りないデータ」（グループ1のセットと種族の情報）。グループ1で使われると分かっていた技・持ち物・特性（こうそくスピン・しんぴのまもり・とびはねる・あかいいと・マジックガード・やるき）は2026-10-20に実装した
 - データを作り直すと技・持ち物IDがまた振り直される可能性がある。振り直し用のスクリプトを `tools/` に残すか検討する
 - ネジキのセット逆転バグの再現オプション

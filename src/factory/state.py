@@ -1,6 +1,6 @@
 """ファクトリーの進行状態（仕様書12節）。"""
 from dataclasses import dataclass, field
-from typing import Dict, List
+from typing import Dict, List, Union
 
 from factory import rules
 from factory.generation import FactoryPokemon
@@ -17,6 +17,10 @@ class FactoryState:
     player_team: List[FactoryPokemon] = field(default_factory=list)
     # 直前に戦った相手のチーム（交換の候補）
     last_opponent_team: List[FactoryPokemon] = field(default_factory=list)
+    # 今の周の相手トレーナー7人（generation.pick_opponent_trainersの値。周の始めに決まる）
+    round_trainers: List[Union[int, str]] = field(default_factory=list)
+    # 次に戦う相手のチーム。レンタル・交換の前に決まり、ヒントもその時点で出る
+    next_opponent_team: List[FactoryPokemon] = field(default_factory=list)
     prints: Dict[str, bool] = field(default_factory=lambda: {"silver": False, "gold": False})
     bp: int = 0
 
@@ -41,3 +45,5 @@ class FactoryState:
         self.rent_trade_count = 0
         self.player_team = []
         self.last_opponent_team = []
+        self.round_trainers = []
+        self.next_opponent_team = []

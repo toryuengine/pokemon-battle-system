@@ -6,6 +6,7 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
 _pokemon_data = None
 _round_pools = None
+_rental_pools = None
 _nejiki_pools = None
 _move_data = None
 _type_data = None
@@ -47,6 +48,16 @@ def load_round_pool(round_index: int):
     if _round_pools is None:
         _round_pools = _build_round_pools()
     return _round_pools[min(round_index, len(_round_pools) - 1)]
+
+
+# 周ごとに、レンタル候補に出てくるセットの一覧（round.jsonの"rental_rounds"）。
+# 1〜4周目と8周目以降は相手と同じだが、5〜7周目はグループ6〜8だけ（相手はグループ4〜8）
+def load_rental_pool(round_index: int):
+    global _rental_pools
+    if _rental_pools is None:
+        rounds = load_round_data()["rental_rounds"]
+        _rental_pools = [_sets_in_groups(rounds[str(index)]["groups"]) for index in range(len(rounds))]
+    return _rental_pools[min(round_index, len(_rental_pools) - 1)]
 
 
 # ネジキ戦（"silver"=21戦目・"gold"=49戦目）で出てくるセットの一覧

@@ -66,7 +66,7 @@ class HumanAgent(FactoryAgent):
     # ---- 判断 ----
 
     def choose_rentals(self, observation: RentalObservation) -> Sequence[int]:
-        self.show("", f"=== レンタル  {context_text(observation)} ===")
+        self.show("", f"=== レンタル  {context_text(observation)} ===", "最初の相手のヒント: " + hint_text(observation.hint))
         for number, pokemon in enumerate(observation.candidates, 1):
             lines = pokemon_detail(pokemon)
             self.show(f"{number}. {lines[0]}", *lines[1:])
@@ -135,7 +135,7 @@ class HumanAgent(FactoryAgent):
 
     def choose_trade(self, observation: TradeObservation) -> Optional[Tuple[int, int]]:
         self._last_team = observation.team
-        self.show("", f"=== 交換  次は {context_text(observation)} ===")
+        self.show("", f"=== 交換  次は {context_text(observation)} ===", "次の相手のヒント: " + hint_text(observation.hint))
         self.show("自分の手持ち:")
         for number, pokemon in enumerate(observation.team, 1):
             self.show(f"  {number}. {pokemon_detail(pokemon)[0]}")

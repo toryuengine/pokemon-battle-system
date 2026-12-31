@@ -50,11 +50,13 @@ class FactoryContext:
     is_nejiki: bool
 
 
-# レンタル：候補6体の詳細（セット・個体値・性別・特性が全部分かる）から3体を選ぶ
+# レンタル：候補6体の詳細（セット・個体値・性別・特性が全部分かる）と、第1戦の相手のヒントから3体を選ぶ
 @dataclass(frozen=True)
 class RentalObservation:
     context: FactoryContext
     candidates: Tuple[FactoryPokemon, ...]
+    # 本編では、レンタルを選ぶ前に最初の相手のヒントが出る
+    hint: Optional[Hint] = None
 
 
 # 並び順：自分の3体と、対戦前ヒントから、先発・並び順を決める
@@ -65,12 +67,14 @@ class OrderObservation:
     hint: Hint
 
 
-# 交換：自分の3体と、直前の相手3体の種族ID（相手の技・持ち物は見られない）
+# 交換：自分の3体と、直前の相手3体の種族ID（相手の技・持ち物は見られない）、次の相手のヒント
 @dataclass(frozen=True)
 class TradeObservation:
     context: FactoryContext
     team: Tuple[FactoryPokemon, ...]
     opponent_pokemon_ids: Tuple[int, ...]
+    # 本編では、交換するかを決める前に次の相手のヒントが出る
+    hint: Optional[Hint] = None
 
 
 @dataclass(frozen=True)

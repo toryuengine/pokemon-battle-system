@@ -13,7 +13,8 @@ from readpokemondata import load_type_data
 #   first_two_names    pokemon_ids に先頭から2体の種族ID
 #   lead_name_and_move pokemon_ids に先発の種族ID、move_id に先発の1番目の技
 #   lead_move          move_id に先発の1番目の技
-#   most_common_type   type_id に3体で最も多いタイプ（data/type.jsonのID）
+#   most_common_type   type_id に3体で最も多いタイプ（data/type.jsonのID）。2体以上に共通するタイプが無ければNone
+#                      （本編では「いろいろなタイプ」という内容のメッセージになる）
 @dataclass(frozen=True)
 class Hint:
     kind: str
@@ -28,9 +29,12 @@ def _type_priority() -> dict:
     return {int(type_id): priority_by_name[name] for type_id, name in load_type_data().items()}
 
 
-# 3体のタイプ（複合タイプは両方を1つずつ数える）で最も多いタイプ。同数なら内部番号の小さい方
-def most_common_type(team: Sequence[FactoryPokemon]) -> int:
+# 3体のタイプ（複合タイプは両方を1つずつ数える）で最も多いタイプ。同数なら内部番号の小さい方。
+# どのタイプも1体ずつしかいなければNone
+def most_common_type(team: Sequence[FactoryPokemon]) -> Optional[int]:
     counts = Counter(type_id for pokemon in team for type_id in pokemon.types if type_id is not None)
+    if max(counts.values()) <= 1:
+        return None
     priority = _type_priority()
     return min(counts, key=lambda type_id: (-counts[type_id], priority[type_id]))
 

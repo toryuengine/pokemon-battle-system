@@ -277,6 +277,7 @@ class Battle:
         })
 
     # ターン終了時の処理。対戦が終われば（全滅した側がいれば）Trueを返す
+    # 決着を調べるタイミングは、プラチナの解析（pret/pokeplatinum の battle_controller_player.c）に合わせている
     # 本編どおり、瀕死になった個体の代わりはターン終了時の処理が全部終わってから出す
     # (ターンの途中で瀕死になった個体は、ターン終了時の処理を受けない。各処理が瀕死の個体を飛ばす)
     def process_end_of_turn(self) -> bool:
@@ -296,11 +297,15 @@ class Battle:
         for pokemon in self.get_speed_order():
             # ねをはる・アクアリングの回復 → かそく等の特性 → たべのこし・くろいヘドロ → やどりぎのタネ
             # → どく・やけど・あくむ・のろい・しめつけのダメージ
-            self.apply_end_of_turn_recovery([pokemon])
-            self.apply_end_of_turn_abilities([pokemon])
-            self.apply_end_of_turn_items([pokemon])
-            self.apply_end_of_turn_leech_seed([pokemon])
-            self.apply_end_of_turn_status_damage([pokemon])
+            # 本編では1つ処理するごとに決着を調べるので、先の個体が倒れて全滅したら、後の個体は処理を受けない
+            # （両者がどくで倒れるHPでも、先に処理される側だけが倒れて負けになる）
+            for apply_step in (self.apply_end_of_turn_recovery, self.apply_end_of_turn_abilities,
+                               self.apply_end_of_turn_items, self.apply_end_of_turn_leech_seed,
+                               self.apply_end_of_turn_status_damage):
+                apply_step([pokemon])
+                if self.is_battle_over():
+                    self.record_state_changes()
+                    return True
             # かなしばり・アンコール・ちょうはつ・でんじふゆう・あくびの残りターン → どくどくだま
             self.tick_volatile_statuses([pokemon])
             self.apply_end_of_turn_orbs([pokemon])
@@ -308,10 +313,10 @@ class Battle:
         if self.finish_end_of_turn_step():
             return True
 
-        # 3. みらいよちの攻撃
+        # 3. みらいよちの攻撃。本編ではここから先は最後にだけ決着を調べるので、全滅してもほろびのうたまで処理する
+        # （みらいよちで片方が、ほろびのうたでもう片方が全滅すれば、同時全滅になる）
         self.apply_future_sight()
-        if self.finish_end_of_turn_step():
-            return True
+        self.finish_end_of_turn_step()
 
         # 4. ほろびのうたのカウント、トリックルームの残りターン
         self.apply_perish_song()
