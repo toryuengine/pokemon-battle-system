@@ -28,7 +28,7 @@ class EvaluationSummary:
     challenges: int
     commit: str
     win_streaks: List[int] = field(default_factory=list)
-    # 周の番号 → (その周に挑んだ回数, クリアした回数)
+    # 周の番号 → (その周に挑んだ回数, クリアした回数)。max_battlesで途中で打ち切った周は、どちらになるか分からないので数えない
     round_attempts: Dict[int, List[int]] = field(default_factory=dict)
     # "silver"/"gold" → (挑んだ回数, 勝った回数)
     nejiki_attempts: Dict[str, List[int]] = field(default_factory=dict)
@@ -55,6 +55,13 @@ class EvaluationSummary:
                 attempts = self.nejiki_attempts.setdefault(record.nejiki, [0, 0])
                 attempts[0] += 1
                 attempts[1] += record.won
+        last = result.battles[-1]
+        if not result.lost and last.battle_in_round != rules.BATTLES_PER_ROUND:
+            attempts = self.round_attempts[last.round_number]
+            attempts[0] -= 1
+            # 打ち切った挑戦しか無い周は、クリア率を出せないので表示しない
+            if attempts[0] == 0:
+                del self.round_attempts[last.round_number]
 
     def format(self) -> str:
         lines = [
@@ -83,6 +90,8 @@ def current_commit() -> str:
 
 # agent_nameの Agent に challenges 回挑戦させる。max_battlesを渡すと、1回の挑戦をその戦数で打ち切る
 def evaluate(agent_name: str, challenges: int, seed: int, max_battles: Optional[int] = None) -> EvaluationSummary:
+    if challenges < 1 or (max_battles is not None and max_battles < 1):
+        raise ValueError(f"challenges and max_battles must be 1 or more: {challenges}, {max_battles}")
     make_agent = AGENTS[agent_name]
     summary = EvaluationSummary(agent_name, seed, challenges, current_commit())
     start = time.perf_counter()
@@ -95,12 +104,20 @@ def evaluate(agent_name: str, challenges: int, seed: int, max_battles: Optional[
     return summary
 
 
+# コマンドラインの引数用。1以上の整数だけを受け付ける
+def positive_int(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"1以上の整数を指定してください: {text}")
+    return value
+
+
 def main():
     parser = argparse.ArgumentParser(description="Agent にバトルファクトリーを多数回挑戦させて成績を出す")
     parser.add_argument("--agent", choices=sorted(AGENTS), default="random")
-    parser.add_argument("--challenges", type=int, default=1000)
+    parser.add_argument("--challenges", type=positive_int, default=1000)
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--max-battles", type=int, default=None, help="1回の挑戦を打ち切る戦数")
+    parser.add_argument("--max-battles", type=positive_int, default=None, help="1回の挑戦を打ち切る戦数")
     args = parser.parse_args()
     print(evaluate(args.agent, args.challenges, args.seed, args.max_battles).format())
 
