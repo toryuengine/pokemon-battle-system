@@ -555,5 +555,6 @@ _MOVE_CLASSES = {
 def create_move(move_id: int) -> BaseMove:
     move_class = _MOVE_CLASSES.get(move_id)
     if move_class is None:
-        return BaseMove(move_id)
+        # 効果の無い技を黙って返すと、データを足したときの実装漏れに気付けない
+        raise ValueError(f"move {move_id!r} is not implemented")
     return move_class()
