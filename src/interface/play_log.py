@@ -6,7 +6,7 @@
 ファイルの中身:
     1行目: {"kind": "header", "version", "started_at", "commit", "seed", "advisor", "opponent", "nejiki_bug", "is_resumed"}
     判断:  {"kind": "rentals"/"order"/"action"/"replacement"/"trade", "observation": {...}, "choice": ...}
-           （replacementには"reason"も入る）
+           （replacementには"reason"も入る。助言を見せたときだけ"advice"も入り、形は"choice"と同じ）
     決着:  {"kind": "battle_end", "observation": {...}}
 """
 import dataclasses
@@ -21,7 +21,10 @@ from factory.observation import (BattleEndObservation, OrderObservation, RentalO
                                  TurnObservation)
 
 # 記録の形が変わったら上げる（観測の項目を足した・変えたときも）
-LOG_VERSION = 1
+#   版1: 助言の中身が無い（助言を使ったかどうかは、1行目の"advisor"で分かる）
+#   版2: 判断に、画面に出した助言（"advice"）を足した
+LOG_VERSION = 2
+_READABLE_VERSIONS = (1, 2)
 LOG_DIR = Path(__file__).resolve().parents[2] / "records"
 
 # 判断の種類 → 観測の型
@@ -41,11 +44,28 @@ class PlayRecord(NamedTuple):
     observation: object
     choice: object = None
     reason: Optional[str] = None
+    # 判断の前に画面で見せた助言。見せていなければNone、見せたなら (中身,)。中身はchoiceと同じ形
+    # 版1の記録では、助言を見せていてもNoneになる
+    advice: Optional[tuple] = None
 
 
 # 新しい記録ファイルの名前。started_atは時差付きの日時
 def new_log_path(started_at: datetime) -> Path:
     return LOG_DIR / f"{started_at:%Y%m%d-%H%M%S-%f}.jsonl"
+
+
+# 判断の中身（TurnAction・タプル・リスト・数・None）を、JSONにできる形にする
+def _to_json(choice):
+    if isinstance(choice, TurnAction):
+        return dataclasses.asdict(choice)
+    return list(choice) if isinstance(choice, tuple) else choice
+
+
+# _to_json の逆
+def _to_choice(kind: str, value):
+    if kind == "action":
+        return TurnAction(**value)
+    return tuple(value) if kind == "trade" and value is not None else value
 
 
 # Agent を包んで、判断をそのまま通しながら記録する。最初の判断のときにファイルを作り、1件ごとに書き込むので、
@@ -73,7 +93,11 @@ class RecordingAgent(FactoryAgent):
             return
         self._header = None
 
+    # 包んだ Agent が助言を見せていれば（HumanAgent.shown_advice）、それも残す
     def _record(self, kind: str, observation, **fields):
+        advice = getattr(self.agent, "shown_advice", None)
+        if advice is not None and kind != "battle_end":
+            fields["advice"] = _to_json(advice[0])
         self._write({"kind": kind, "observation": dataclasses.asdict(observation), **fields})
 
     def choose_rentals(self, observation: RentalObservation):
@@ -88,7 +112,7 @@ class RecordingAgent(FactoryAgent):
 
     def choose_action(self, observation: TurnObservation) -> TurnAction:
         choice = self.agent.choose_action(observation)
-        self._record("action", observation, choice=dataclasses.asdict(choice))
+        self._record("action", observation, choice=_to_json(choice))
         return choice
 
     def choose_replacement(self, observation: TurnObservation, reason: str) -> int:
@@ -98,7 +122,7 @@ class RecordingAgent(FactoryAgent):
 
     def choose_trade(self, observation: TradeObservation):
         choice = self.agent.choose_trade(observation)
-        self._record("trade", observation, choice=None if choice is None else list(choice))
+        self._record("trade", observation, choice=_to_json(choice))
         return choice
 
     def explain_action(self):
@@ -133,25 +157,23 @@ def _restore(type_hint, value):
     return value
 
 
-# 記録ファイルを読む。(1行目の情報, 記録の一覧)を返す。違う版のファイルはValueError
+# 記録ファイルを読む。(1行目の情報, 記録の一覧)を返す。読めない版のファイルはValueError
 # 書き込みの途中で止まって、最後の行だけが途切れているときは、その行を無視する
 def read_play_log(path: Path) -> Tuple[dict, List[PlayRecord]]:
     lines = path.read_text(encoding="utf-8").split("\n")
     # 1件は必ず改行で終わるので、最後の改行より後ろは、途切れた行（普通は空）
     lines.pop()
     header = json.loads(lines[0]) if lines else {}
-    if header.get("version") != LOG_VERSION:
-        raise ValueError(f"{path} is not a play log of version {LOG_VERSION}")
+    if header.get("version") not in _READABLE_VERSIONS:
+        raise ValueError(f"{path} is not a play log of version {_READABLE_VERSIONS}")
     records = []
     for line in lines[1:]:
         data = json.loads(line)
-        kind, choice = data["kind"], data.get("choice")
-        if kind == "action":
-            choice = TurnAction(**choice)
-        elif kind == "trade" and choice is not None:
-            choice = tuple(choice)
-        records.append(PlayRecord(kind, _restore(_OBSERVATION_TYPES[kind], data["observation"]), choice,
-                                  data.get("reason")))
+        kind = data["kind"]
+        observation = _restore(_OBSERVATION_TYPES[kind], data["observation"])
+        choice = _to_choice(kind, data["choice"]) if "choice" in data else None
+        advice = (_to_choice(kind, data["advice"]),) if "advice" in data else None
+        records.append(PlayRecord(kind, observation, choice, data.get("reason"), advice))
     return header, records
 
 
