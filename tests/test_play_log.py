@@ -12,7 +12,7 @@ from factory.observation import TurnObservation
 from factory.state import FactoryState
 from interface import cli, play_log
 from interface.play_log import RecordingAgent, read_play_log
-from test_interface import scripted_input
+from test_interface import ReasonedAgent, scripted_input
 
 
 # 判断と観測を、メモリに覚えておく Agent
@@ -55,7 +55,8 @@ def test_records_restore_exactly(tmp_path):
             FactoryChallenge(RecordingAgent(agent, path, {"seed": seed}), random.Random(seed), state).play_challenge(4)
             header, records = read_play_log(path)
             assert header == {"kind": "header", "version": play_log.LOG_VERSION, "seed": seed}
-            assert [tuple(record) for record in records] == agent.calls
+            assert [tuple(record[:4]) for record in records] == agent.calls
+            assert all(record.advice is None for record in records)
             kinds |= {record.kind for record in records}
     assert kinds == {"rentals", "order", "action", "replacement", "trade", "battle_end"}
 
@@ -149,3 +150,50 @@ def test_read_ignores_truncated_line_and_rejects_other_version(tmp_path):
     path.write_text(json.dumps({"kind": "header", "version": 99}) + "\n", encoding="utf-8")
     with pytest.raises(ValueError):
         read_play_log(path)
+
+
+# 版1の記録（助言の中身が無い）も読める
+def test_reads_version_1(tmp_path):
+    path = tmp_path / "log.jsonl"
+    agent = MemoryAgent(random.Random(0))
+    FactoryChallenge(RecordingAgent(agent, path, {}), random.Random(0)).play_challenge(1)
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace('"version": 2', '"version": 1', 1), encoding="utf-8")
+    header, records = read_play_log(path)
+    assert header["version"] == 1 and [tuple(record[:4]) for record in records] == agent.calls
+
+
+# ---- 助言の記録 ----
+
+# 画面に出した助言が、判断ごとに残る。ランダムに選んだだけで見せなかった判断には、助言が無い
+def test_shown_advice_is_recorded():
+    input_fn, _ = scripted_input(trade="2 1")
+    output = []
+    cli.play(69, "greedy", input_fn=input_fn, output_fn=output.append)
+    records = read_play_log(log_files()[0])[1]
+    for record in records:
+        assert (record.advice is not None) <= (record.kind in ("action", "replacement"))
+    actions = [record for record in records if record.kind == "action" and record.advice is not None]
+    assert all(record.advice[0] in record.observation.legal_actions for record in actions)
+    # 従ったときと、従わなかったときの両方がある
+    assert {record.advice[0] == record.choice for record in actions} == {True, False}
+    replacements = [record for record in records if record.kind == "replacement"]
+    assert replacements and all(isinstance(record.advice[0], int) for record in replacements)
+    shown = sum(line.startswith("  助言") and "なし（" not in line for line in output)
+    assert shown == sum(record.advice is not None for record in records)
+
+
+# 全部の判断に根拠がある Agent の助言なら、レンタル・並び順・交換にも残る。「交換しない」も、助言が無いことと区別できる
+def test_all_kinds_of_advice_are_restored(monkeypatch):
+    monkeypatch.setattr(cli, "make_agent", lambda name, rng: ReasonedAgent(rng))
+    input_fn, _ = scripted_input(trade="2 1")
+    cli.play(69, "greedy", input_fn=input_fn, output_fn=lambda line: None)
+    advice = {}
+    for record in read_play_log(log_files()[0])[1]:
+        if record.kind != "battle_end":
+            advice.setdefault(record.kind, []).append(record.advice[0])
+        else:
+            assert record.advice is None
+    assert set(advice) == {"rentals", "order", "action", "replacement", "trade"}
+    assert all(sorted(order) == [0, 1, 2] for order in advice["order"])
+    assert None in advice["trade"] and any(isinstance(trade, tuple) for trade in advice["trade"])
