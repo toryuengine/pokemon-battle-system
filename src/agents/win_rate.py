@@ -66,7 +66,7 @@ class WinRateEstimator:
     # 行動を選ぶときの観測から、今の勝率を見積もる
     # 自分は貪欲法、相手は原作の相手トレーナーの思考で、決着まで進める
     def estimate(self, observation: TurnObservation) -> WinRateEstimate:
-        sampler = OpponentSampler(observation, self.memory.excluded_items)
+        sampler = OpponentSampler.from_turn(observation, self.memory.excluded_items)
         wins = 0
         for _ in range(self.battles):
             battle = build_current_battle(observation, sampler.sample(self.rng), self.memory, self.rng)

@@ -50,7 +50,7 @@ def test_built_battle_looks_the_same(round_number):
     seen = set()
 
     def check(observation, memory):
-        team = OpponentSampler(observation).sample(rng)
+        team = OpponentSampler.from_turn(observation).sample(rng)
         battle = build_current_battle(observation, team, memory, rng)
         side = AgentSide(None, 1, [view.pokemon for view in observation.own_team], observation.context, observation.hint)
         again = side.observe(battle, [])
@@ -83,7 +83,7 @@ def test_sampler_respects_evidence(round_number):
     def check(observation, memory):
         if observation.turn != 3:
             return
-        sampler = OpponentSampler(observation)
+        sampler = OpponentSampler.from_turn(observation)
         inferred = infer_opponent_sets(observation)
         counts = {}
         for _ in range(200):

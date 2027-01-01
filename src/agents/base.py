@@ -53,6 +53,10 @@ class FactoryAgent(ABC):
     def explain_action(self) -> Sequence[str]:
         return ()
 
+    # 直前の choose_rentals・choose_order・choose_trade の根拠を、同じように返す
+    def explain_team(self) -> Sequence[str]:
+        return ()
+
     # 対戦が終わったときに呼ばれる（最後のターンの経過と勝敗）。判断はしないので、必要な Agent だけが上書きする
     def on_battle_end(self, observation: BattleEndObservation):
         pass

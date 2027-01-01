@@ -11,7 +11,7 @@ from typing import Collection, Dict, List, Optional, Sequence, Tuple, Union
 
 from factory import rules
 from factory.generation import FactoryPokemon, make_factory_pokemon, pick_set, round_pool
-from factory.hint import most_common_type
+from factory.hint import Hint, most_common_type
 from factory.observation import FactoryContext, TurnObservation
 from readpokemondata import load_nejiki_pool, load_pokemon_data
 
@@ -65,15 +65,19 @@ def _collect_evidence(observation: TurnObservation) -> Dict[int, _Evidence]:
     evidence = {}
     for view in observation.opponent_seen:
         evidence[view.party_index] = _Evidence(view.pokemon_id, set(view.revealed_move_ids), view.revealed_item_id)
-    hint = observation.hint
+    _add_hint(evidence, observation.hint)
+    return evidence
+
+
+# 対戦前ヒントで分かること（種族・先発の1番目の技）を足す
+def _add_hint(evidence: Dict[int, _Evidence], hint: Optional[Hint]):
     if hint is None:
-        return evidence
+        return
     for party_index, pokemon_id in enumerate(hint.pokemon_ids or ()):
         evidence.setdefault(party_index, _Evidence(pokemon_id, set()))
     # 技のヒントは、先発（手持ちの先頭）の1番目の技
     if hint.move_id is not None and 0 in evidence:
         evidence[0].first_move_id = hint.move_id
-    return evidence
 
 
 # 出どころが分からないとき（Agent が相手トレーナーの側にいる）・説明できる仮説が1つも無いとき（ネジキのバグ等）の代わり
@@ -96,14 +100,11 @@ def _unavailable_items(observation: TurnObservation, excluded_items: Collection[
 
 # 分かっている個体全員のセットの組み合わせを、あり得るもの全部、(重み, 出どころ, {手持ちの位置: セット})で返す
 #   P(出どころ, 3体のセット | 見えた情報) ∝ P(出どころ) × Π(1 ÷ 出どころのセットの数) × [矛盾しなければ1、するなら0]
-def _joint_hypotheses(observation: TurnObservation, evidence: Dict[int, _Evidence],
+def _joint_hypotheses(context: FactoryContext, evidence: Dict[int, _Evidence],
                       unavailable_items: set) -> List[Tuple[float, Source, Dict[int, int]]]:
-    # ヒントが無いのは、相手トレーナーの側から、プレイヤーのレンタルを見ているとき。出どころが分からない
-    if observation.hint is None:
-        return []
     entries = load_pokemon_data()
     joints = []
-    for source, prior in source_prior(observation.context).items():
+    for source, prior in source_prior(context).items():
         pool = _pool_of(source)
         pool_size = sum(entries[pokemon_id]["indivisual"][index]["item"] not in unavailable_items
                         for pokemon_id, index in pool)
@@ -128,7 +129,9 @@ def _joint_hypotheses(observation: TurnObservation, evidence: Dict[int, _Evidenc
 def infer_opponent_sets(observation: TurnObservation,
                         excluded_items: Collection[int] = ()) -> Dict[int, List[SetHypothesis]]:
     evidence = _collect_evidence(observation)
-    joints = _joint_hypotheses(observation, evidence, _unavailable_items(observation, excluded_items))
+    # ヒントが無いのは、相手トレーナーの側から、プレイヤーのレンタルを見ているとき。出どころが分からない
+    joints = [] if observation.hint is None else \
+        _joint_hypotheses(observation.context, evidence, _unavailable_items(observation, excluded_items))
     if not joints:
         return _infer_without_source(evidence, rules.iv_for_round(observation.context.round_number))
     weights: Dict[int, Counter] = {party_index: Counter() for party_index in evidence}
@@ -148,18 +151,58 @@ class OpponentSampler:
     # 「最も多いタイプ」のヒントに合うまで引き直す回数の上限
     MAX_TRIES = 200
 
-    def __init__(self, observation: TurnObservation, excluded_items: Collection[int] = ()):
-        self._observation = observation
-        self._evidence = _collect_evidence(observation)
-        self._items = _unavailable_items(observation, excluded_items)
-        self._joints = _joint_hypotheses(observation, self._evidence, self._items)
+    # evidenceは相手の手持ちの位置 → 見えた情報。species・itemsは、相手が持っていないと分かっている種族・持ち物
+    # knows_source=Falseなら、相手の出どころを考えない（相手トレーナーの側から見ているとき）
+    def __init__(self, context: FactoryContext, hint: Optional[Hint], evidence: Dict[int, _Evidence],
+                 species: Collection[int], items: Collection[int], team_size: int = rules.TEAM_SIZE,
+                 knows_source: bool = True):
+        self._round_number = context.round_number
+        self._hint = hint
+        self._evidence = evidence
+        self._species = set(species)
+        self._items = set(items) - {None}
+        self._team_size = team_size
+        self._joints = _joint_hypotheses(context, evidence, self._items) if knows_source else []
         self._weights = [weight for weight, _, _ in self._joints]
-        self._abilities = {view.party_index: view.revealed_ability_id for view in observation.opponent_seen}
+        self._abilities: Dict[int, Optional[int]] = {}
+
+    # 対戦中の観測から、今の相手を決めるとき
+    @classmethod
+    def from_turn(cls, observation: TurnObservation, excluded_items: Collection[int] = ()) -> "OpponentSampler":
+        sampler = cls(observation.context, observation.hint, _collect_evidence(observation),
+                      [view.pokemon.pokemon_id for view in observation.own_team],
+                      _unavailable_items(observation, excluded_items), observation.opponent_team_size,
+                      knows_source=observation.hint is not None)
+        sampler._abilities = {view.party_index: view.revealed_ability_id for view in observation.opponent_seen}
+        return sampler
+
+    # これから戦う相手を決めるとき。ヒントがまだ無い先の相手なら、hintはNone
+    @classmethod
+    def before_battle(cls, context: FactoryContext, hint: Optional[Hint], species: Collection[int],
+                      items: Collection[int]) -> "OpponentSampler":
+        evidence: Dict[int, _Evidence] = {}
+        _add_hint(evidence, hint)
+        return cls(context, hint, evidence, species, items)
+
+    # 戦い終わった相手を決めるとき（交換でもらう個体の中身）。observationはその対戦の最後の観測、
+    # pokemon_idsは相手の3体の種族、late_movesは最後の観測より後に見えた (手持ちの位置, 技のID)
+    @classmethod
+    def after_battle(cls, observation: TurnObservation, pokemon_ids: Sequence[int],
+                     late_moves: Sequence[Tuple[int, int]] = (),
+                     excluded_items: Collection[int] = ()) -> "OpponentSampler":
+        sampler = cls.from_turn(observation, excluded_items)
+        for party_index, pokemon_id in enumerate(pokemon_ids):
+            sampler._evidence.setdefault(party_index, _Evidence(pokemon_id, set()))
+        for party_index, move_id in late_moves:
+            sampler._evidence[party_index].move_ids.add(move_id)
+        sampler._joints = _joint_hypotheses(observation.context, sampler._evidence, sampler._items)
+        sampler._weights = [weight for weight, _, _ in sampler._joints]
+        return sampler
 
     # 分かっている個体のセットを決めてから、残りを同じ出どころから、種族・持ち物が重ならないように選ぶ
     # （本当の相手を作る手順と同じ。factory.generation）
     def _draw(self, rng: random.Random) -> List[FactoryPokemon]:
-        round_number = self._observation.context.round_number
+        round_number = self._round_number
         if self._joints:
             _, source, assignment = rng.choices(self._joints, self._weights)[0]
             pool, iv = _pool_of(source), _iv_of(source)
@@ -169,7 +212,7 @@ class OpponentSampler:
             for party_index, hypotheses in _infer_without_source(self._evidence, iv).items():
                 assignment[party_index] = rng.choice(hypotheses).indivisual_id
         entries = load_pokemon_data()
-        species = {view.pokemon.pokemon_id for view in self._observation.own_team}
+        species = set(self._species)
         items = set(self._items)
         for party_index, index in assignment.items():
             pokemon_id = self._evidence[party_index].pokemon_id
@@ -177,7 +220,7 @@ class OpponentSampler:
             items.add(entries[pokemon_id]["indivisual"][index]["item"])
         items.discard(None)
         team = []
-        for party_index in range(self._observation.opponent_team_size):
+        for party_index in range(self._team_size):
             if party_index in assignment:
                 pokemon_id, index = self._evidence[party_index].pokemon_id, assignment[party_index]
             else:
@@ -192,7 +235,7 @@ class OpponentSampler:
         return team
 
     def sample(self, rng: random.Random) -> List[FactoryPokemon]:
-        hint = self._observation.hint
+        hint = self._hint
         team = self._draw(rng)
         if hint is None or hint.kind != rules.HINT_MOST_COMMON_TYPE:
             return team

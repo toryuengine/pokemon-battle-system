@@ -10,6 +10,7 @@ from agents.base import FactoryAgent
 from agents.greedy_agent import GreedyAgent
 from agents.inferring_agent import InferringGreedyAgent
 from agents.random_agent import RandomAgent
+from agents.team_agent import TeamEvaluatingAgent
 
 # 名前 → (Agent用の乱数) -> Agent
 AGENTS: Dict[str, Callable[[random.Random], FactoryAgent]] = {
@@ -17,6 +18,7 @@ AGENTS: Dict[str, Callable[[random.Random], FactoryAgent]] = {
     "random-noswitch": lambda rng: RandomAgent(rng, switch_chance=0.0),
     "greedy": lambda rng: GreedyAgent(rng),
     "greedy-infer": lambda rng: InferringGreedyAgent(rng),
+    "greedy-team": lambda rng: TeamEvaluatingAgent(rng),
 }
 
 
