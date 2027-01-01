@@ -305,7 +305,7 @@ class Battle:
     # - Trainerのポリシーは引き継がない（Agent・観測の記録まで複製しないため）。必要なら、作った後に設定する
     # - rngを渡せば、複製はその乱数を使う。省略すると今の乱数の状態を写すので、同じ行動なら元と同じ展開になる
     # - 複製してよいのは、ターンとターンの間・行動を選ぶとき（続きはresolve_turn）・瀕死の交代先を選ぶとき
-    #   （続きはresolve_faints）。とんぼがえり・バトンタッチの交代先を選ぶときは技の途中なので、続きを進める口が無い
+    #   （続きはresolve_faints）・とんぼがえり/バトンタッチの交代先を選ぶとき（続きはresume_self_switch）
     def clone(self, rng: Optional[random.Random] = None) -> "Battle":
         if rng is None:
             rng = random.Random()
@@ -317,6 +317,26 @@ class Battle:
                 if policy is not None:
                     memo[id(policy)] = None
         return clone_object(self, memo)
+
+    # とんぼがえり・バトンタッチの交代先を選ぶところから、そのターンの残りを最後まで進める。対戦が終わればTrueを返す
+    # trainerが技を使った側、reasonは"u_turn"/"baton_pass"。replacement_policyの中で複製した対戦（clone）の続きに使う
+    # 普通の進行は技の処理の奥（perform_self_switch等）から戻ってくるので、ここには来ない。
+    # 交代の後に残っている処理（技の後始末 → 相手の行動 → ターン終了時の処理）を、同じ順番で行う
+    def resume_self_switch(self, trainer: Trainer, new_index: int, reason: str) -> bool:
+        # 技の後始末。身代わりが受けた記録は技の処理中だけのもの。まねっこが参照する「前に使われた技」はこの技になる
+        self.substitute_absorbed_target = None
+        self.last_used_move_id = trainer.active.current_status.last_move_used_id
+        self.switch_in(trainer, new_index, baton_pass=reason == "baton_pass", reason=reason)
+        self.activate_held_items_on_field()
+        self.record_state_changes()
+        if self.is_battle_over():
+            return True
+        # 相手がまだ行動していなければ、選んでいた技を、出てきた個体に向けて出す
+        opponent = self.get_opponent(trainer.active)
+        if self.will_still_act(opponent):
+            if self.execute_move_action(opponent, opponent.current_status.selected_move_this_turn):
+                return True
+        return self.process_end_of_turn()
 
     # ターン終了時の処理。対戦が終われば（全滅した側がいれば）Trueを返す
     # 決着を調べるタイミングは、プラチナの解析（pret/pokeplatinum の battle_controller_player.c）に合わせている

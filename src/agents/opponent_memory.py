@@ -19,6 +19,8 @@ class OpponentMemory:
         # 側（"own"/"opponent"）→ 場の個体が出てきたターンと、それから最後に使った技のID
         self.switched_in_turns: Dict[str, int] = {}
         self.last_move_ids: Dict[str, int] = {}
+        # 側 → 最後に行動した（技を出した・出せなかった・手動で交代した）ターン
+        self.acted_turns: Dict[str, int] = {}
         # 今の天候になったターン
         self.weather_turn = 0
 
@@ -30,6 +32,8 @@ class OpponentMemory:
 
     def see_events(self, events: Sequence[VisibleEvent]):
         for event in events:
+            if event.kind in ("move", "cant_move") or (event.kind == "switch_in" and event.data["reason"] == "manual"):
+                self.acted_turns[event.owner] = event.turn
             if event.kind == "item" and event.owner == OWNER_OPPONENT:
                 self.changed_items[event.party_index] = event.data["after"]
             elif event.kind == "switch_in":
