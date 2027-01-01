@@ -7,6 +7,7 @@ import random
 from typing import Dict, List, Sequence
 
 from agents.assumed_battle import OpponentCandidate, default_opponent_candidates, estimate_damage_ratios
+from agents.base import DECISION_ACTION, DECISION_REPLACEMENT
 from agents.random_agent import RandomAgent
 from factory.observation import (ACTION_MOVE, OWNER_OWN, OrderObservation, TurnAction, TurnObservation)
 from readpokemondata import load_move_data
@@ -16,6 +17,13 @@ class GreedyAgent(RandomAgent):
     def __init__(self, rng: random.Random):
         super().__init__(rng)
         self._forget_battle()
+
+    # レンタル・並び順・交換は RandomAgent のままなので、根拠が無い
+    def has_reason(self, decision: str) -> bool:
+        if decision == DECISION_ACTION and self._last_ratios:
+            # どの技でもダメージを与えられないときは、技もランダムに選んでいる
+            return max(self._last_ratios.values()) > 0
+        return decision in (DECISION_ACTION, DECISION_REPLACEMENT)
 
     # 対戦の途中で覚えておくこと：場の個体が出てきたターンと、それから使った技（ねこだまし・とっておきが使えるかの判定用）
     def _forget_battle(self):

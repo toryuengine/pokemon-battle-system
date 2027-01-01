@@ -10,6 +10,14 @@ from typing import Optional, Sequence, Tuple
 from factory.observation import BattleEndObservation, OrderObservation, RentalObservation, TradeObservation, TurnAction, TurnObservation
 
 
+# 判断の種類（has_reason に渡す名前。プレイの記録でも同じ名前を使う）
+DECISION_RENTALS = "rentals"
+DECISION_ORDER = "order"
+DECISION_ACTION = "action"
+DECISION_REPLACEMENT = "replacement"
+DECISION_TRADE = "trade"
+
+
 class FactoryAgent(ABC):
     # レンタル：候補6体（observation.candidates）から3体を選び、候補の位置を3つ返す。返した順が手持ちの並びになる
     @abstractmethod
@@ -36,6 +44,10 @@ class FactoryAgent(ABC):
     @abstractmethod
     def choose_trade(self, observation: TradeObservation) -> Optional[Tuple[int, int]]:
         ...
+
+    # 直前にしたその種類の判断を、根拠を持って選んだか（ランダムに選んだだけならFalse）。Falseの判断は、助言として見せない
+    def has_reason(self, decision: str) -> bool:
+        return True
 
     # 直前の choose_action の根拠を、人間に見せる文の一覧で返す（助言の表示用）。根拠の無い Agent は空のまま
     def explain_action(self) -> Sequence[str]:
