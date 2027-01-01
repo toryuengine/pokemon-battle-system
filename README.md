@@ -360,6 +360,7 @@ python -m pytest -q
   - 対戦の経過: ターンの観測の`new_events`に、前回の観測から今までに起きた**見える出来事**（`VisibleEvent`）が入る。`Battle.events`から、相手のセットの番号・相手に与えたダメージの実数を除き、相手のHPは割合（48段階）にしたもの。対戦が終わると、Agentの`on_battle_end`（判断はしない。デフォルトは何もしない）に最後のターンの経過と勝敗が渡る
 - **ランダムAgent**（`agents/random_agent.py`）: すべてランダムに選ぶ。`switch_chance`を渡すと交代を選ぶ確率を決められる（省略すると技と交代を区別せず一様に選ぶ）
 - **貪欲法のAgent**（`agents/greedy_agent.py`。名前は`greedy`）: 観測から見積もった、1ターンあたりのダメージがいちばん大きい技を選ぶ。倒れた後の交代先も同じ見積もりで選び、レンタル・並び順・交換はランダム。平均連勝数は約6（`random-noswitch`は約1）。考え方・仮定・結果・限界は`docs/ai-greedy.md`
+- **相手のセット推測**（`agents/set_inference.py`）: 種族・周・ヒント・見えた技や持ち物から、相手がどのセットかの確率を出す。使うAgentは`greedy-infer`（`agents/inferring_agent.py`）。推測はよく当たるが、貪欲法のままでは勝率にほとんど効かない（本当のセットを教えても±1ポイント程度）。考え方・結果・限界は`docs/ai-set-inference.md`
   - 見積もり（`agents/assumed_battle.py`）は、相手の見えない部分を仮定で埋めた「仮の対戦」を観測から組み立て、対戦エンジンの計算を使う
 - **評価**（`experiments/evaluate.py`）: `cd src; python -m experiments.evaluate --agent random --challenges 1000 --seed 0`で、平均連勝数・周ごとのクリア率・ネジキ戦の勝率と、シード・回数・コミットを出す。ファクトリー側とAgent側には別々の乱数を渡し、ファクトリー側はシードと挑戦の番号だけで決まる
   - `--max-battles`で打ち切った周は、クリア率に数えない。打ち切りより前に負けた挑戦は数えるので、周のクリア率を比べるときは7の倍数で打ち切る
@@ -382,7 +383,7 @@ python -m interface.cli watch [--agent greedy] [--seed N] [--pause]     # AIの�
 python -m interface.cli auto  [--agent greedy] [--challenges N] [--seed N]  # 自動プレイ（experiments.evaluateと同じ）
 ```
 - **人間が遊ぶ**（`interface/human_agent.py`の`HumanAgent`）: レンタル候補・自分の手持ちはセット（持ち物・特性・性格・個体値・実数値・技）を全部見せ、番号で選ぶ。対戦中は観測の`new_events`をメッセージにして見せ（`interface/narrator.py`）、場・両者の場の個体・控えの状態と、選べる行動を並べる。相手については観測にある情報（見えた技・判明した特性と持ち物・HPの割合等）だけを見せる。特性・持ち物が発動したときは`［カビゴン の たべのこし］`のように経過に出す。交換の時は相手の種族だけ。`q`でやめる、`d`で自分の手持ちの詳細。入力・出力は関数で差し替えられる
-  - `--advisor`を付けると、判断のたびに、そのAgentが同じ観測から選んだものを「助言」として見せる（選ぶのは人間）。`greedy`なら、技を選ぶときに根拠（技ごとのダメージの見積もり）も出す（`FactoryAgent.explain_action`）
+  - `--advisor`を付けると、判断のたびに、そのAgentが同じ観測から選んだものを「助言」として見せる（選ぶのは人間）。`greedy`なら、技を選ぶときに根拠（技ごとのダメージの見積もり）も出す（`FactoryAgent.explain_action`）。`greedy-infer`なら、相手の持ち物と、まだ見ていない技の候補も確率で出す
   - **中断と再開**（本編の「やすむ」。`interface/save_file.py`）: レンタル・並び順を決めるときに`s`を入れると、`save/play.json`（`--save-file`で変えられる）に保存して終わり、次に`play`を始めると続きから遊べる。乱数の状態も保存するので、中断しなかったときと同じ挑戦になる。同じ対戦をやり直せないように、再開した時点でセーブは消える（再開した後に`q`で抜けると連勝は残らない）。対戦中と交換のときは中断できない
   - `--seed`を省くと毎回違う挑戦になる。使ったシードは最初に表示するので、同じシード・同じ入力なら同じ挑戦をやり直せる
 - **ネジキのバグの再現**: `--nejiki-bug`を付けると（どの進め方でも、`experiments.evaluate`でも使える）、プラチナの一部の版と同じく、21戦目のネジキが49戦目用のセット（伝説を含む）を使う。個体値は12のまま。付けなければHGSSと同じ（バグなし）
