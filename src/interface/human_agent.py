@@ -53,6 +53,8 @@ class HumanAgent(FactoryAgent):
         # 「やすむ」を選べるようにするか（PauseGame を受け取って保存する呼び出し側だけがTrueにする）
         self.can_pause = can_pause
         self.narrator = Narrator()
+        # 今の連勝数（直近の観測のもの）。「q」でやめるときに、消えてしまうことを知らせる
+        self._win_streak = 0
         # 対戦中に「d」で見せる自分の手持ち（直近の観測のもの）
         self._last_team = ()
 
@@ -62,11 +64,21 @@ class HumanAgent(FactoryAgent):
         for line in lines:
             self.output_fn(line)
 
-    def _ask(self, prompt: str) -> str:
+    # やめてよいか。連勝しているときだけ確かめる（やめると連勝は残らないので、「s」と押し間違えても戻れるように）
+    def _confirm_quit(self, can_pause_now: bool) -> bool:
+        if self._win_streak == 0:
+            return True
+        hint = "（続きを残すなら、n の後に s: やすむ）" if can_pause_now else ""
+        answer = self.input_fn(f"やめると、{self._win_streak}連勝の記録は残りません{hint}。やめますか？ (y/N) > ")
+        return answer.strip().lower() == "y"
+
+    def _ask(self, prompt: str, can_pause_now: bool = False) -> str:
         while True:
             text = self.input_fn(prompt).strip()
             if text.lower() in QUIT_COMMANDS:
-                raise QuitGame()
+                if self._confirm_quit(can_pause_now):
+                    raise QuitGame()
+                continue
             if text.lower() == "d":
                 for pokemon in self._last_team:
                     self.show(*pokemon_detail(pokemon))
@@ -77,7 +89,7 @@ class HumanAgent(FactoryAgent):
     def _ask_between_battles(self, prompt: str, before_rental: bool) -> str:
         if not self.can_pause:
             return self._ask(f"{prompt} > ")
-        text = self._ask(f"{prompt}（s: やすむ） > ")
+        text = self._ask(f"{prompt}（s: やすむ） > ", can_pause_now=True)
         if text.lower() in PAUSE_COMMANDS:
             raise PauseGame(before_rental)
         return text
@@ -91,6 +103,7 @@ class HumanAgent(FactoryAgent):
     # ---- 判断 ----
 
     def choose_rentals(self, observation: RentalObservation) -> Sequence[int]:
+        self._win_streak = observation.context.win_streak
         self.show("", f"=== レンタル  {context_text(observation)} ===", "最初の相手のヒント: " + hint_text(observation.hint))
         for number, pokemon in enumerate(observation.candidates, 1):
             lines = pokemon_detail(pokemon)
@@ -110,6 +123,7 @@ class HumanAgent(FactoryAgent):
             self.show(f"1〜{count}の番号を、重ならないように{rules.TEAM_SIZE}つ入れてください")
 
     def choose_order(self, observation: OrderObservation) -> Sequence[int]:
+        self._win_streak = observation.context.win_streak
         self.narrator.reset()
         self._last_team = observation.team
         self.show("", f"=== 対戦前  {context_text(observation)} ===", "ヒント: " + hint_text(observation.hint))
@@ -131,6 +145,7 @@ class HumanAgent(FactoryAgent):
             self.show(f"1〜{size}を1つずつ並べてください")
 
     def _show_turn(self, observation: TurnObservation):
+        self._win_streak = observation.context.win_streak
         self._last_team = tuple(view.pokemon for view in observation.own_team)
         self.show(*self.narrator.narrate(observation.new_events))
         self.show("", *battle_state(observation))
@@ -165,6 +180,7 @@ class HumanAgent(FactoryAgent):
         return self._choose_from(observation, observation.legal_actions, prompt, DECISION_REPLACEMENT, advice).index
 
     def choose_trade(self, observation: TradeObservation) -> Optional[Tuple[int, int]]:
+        self._win_streak = observation.context.win_streak
         self._last_team = observation.team
         self.show("", f"=== 交換  次は {context_text(observation)} ===", "次の相手のヒント: " + hint_text(observation.hint))
         self.show("自分の手持ち:")
