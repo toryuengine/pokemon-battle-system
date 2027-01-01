@@ -110,6 +110,10 @@ class HumanAgent(FactoryAgent):
             text = "なし（この判断はランダムにしか選べません）"
         self.show(f"  助言（{self.advisor_name}）: {text}")
 
+    # レンタル・並び順・交換の助言の根拠（勝率の高い候補）を、助言の下に出す
+    def _show_team_reasons(self):
+        self.show(*[f"    {line}" for line in self.advisor.explain_team()])
+
     # ---- 判断 ----
 
     def choose_rentals(self, observation: RentalObservation) -> Sequence[int]:
@@ -125,6 +129,7 @@ class HumanAgent(FactoryAgent):
             # 助言を見せないときも、観測は渡す（相手の持ち物の推測等に使う Agent があるため）
             advice = self.advisor.choose_rentals(observation)
             self._advise(DECISION_RENTALS, list(advice), " ".join(str(index + 1) for index in advice))
+            self._show_team_reasons()
         count = len(observation.candidates)
         while True:
             numbers = _parse_numbers(self._ask_between_battles(
@@ -149,6 +154,7 @@ class HumanAgent(FactoryAgent):
         if self.advisor is not None:
             advice = self.advisor.choose_order(observation)
             self._advise(DECISION_ORDER, list(advice), " ".join(str(index + 1) for index in advice))
+            self._show_team_reasons()
         size = len(observation.team)
         while True:
             text = self._ask_between_battles(f"並び順を番号で（例: 2 1 3。空ならこのまま）{HELP_TEXT}",
@@ -225,6 +231,7 @@ class HumanAgent(FactoryAgent):
             advice = self.advisor.choose_trade(observation)
             self._advise(DECISION_TRADE, advice, "交換しない" if advice is None else
                          f"{advice[0] + 1} と {advice[1] + 1} を交換")
+            self._show_team_reasons()
         team_size, opponent_size = len(observation.team), len(observation.opponent_pokemon_ids)
         while True:
             text = self._ask(f"交換するなら「自分の番号 相手の番号」（例: 1 2）、しないなら空 {HELP_TEXT} > ")
@@ -236,6 +243,9 @@ class HumanAgent(FactoryAgent):
             self.show(f"自分は1〜{team_size}、相手は1〜{opponent_size}の番号を入れてください")
 
     def on_battle_end(self, observation: BattleEndObservation):
+        # 最後のターンに見えたことも、助言の Agent に渡す（交換の助言の推測に使う）
+        if self.advisor is not None:
+            self.advisor.on_battle_end(observation)
         self.show(*self.narrator.narrate(observation.new_events))
         if observation.timed_out:
             self.show("（ターン上限に達したので、負けとして扱います）")

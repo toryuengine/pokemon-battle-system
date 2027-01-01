@@ -125,6 +125,9 @@ class RecordingAgent(FactoryAgent):
         self._record("trade", observation, choice=_to_json(choice))
         return choice
 
+    def explain_team(self):
+        return self.agent.explain_team()
+
     def explain_action(self):
         return self.agent.explain_action()
 
