@@ -1,4 +1,5 @@
 """ユーザーが触る部分（src/interface/）と、そのために足した観測（見える出来事）・進行（play_next）のテスト。"""
+import dataclasses
 import io
 import os
 import random
@@ -13,10 +14,11 @@ from agents.random_agent import RandomAgent
 from battlelogic.volatile import VOLATILE_FLAGS
 from factory.battle_runner import run_factory_battle, to_visible_event
 from factory.challenge import FactoryChallenge
-from factory.generation import make_factory_pokemon
+from factory.generation import generate_rental_candidates, make_factory_pokemon
+from factory.state import FactoryState
 from factory.observation import OWNER_OPPONENT, OWNER_OWN, FactoryContext, SideConditions, VisibleEvent
 from interface import cli
-from interface.human_agent import HumanAgent, QuitGame
+from interface.human_agent import HumanAgent, PauseGame, QuitGame
 from interface.narrator import Narrator
 from interface.spectator import SpectatorAgent
 from interface.text import VOLATILE_NAMES, move_name, pokemon_name, side_text
@@ -366,3 +368,51 @@ def test_main_script_starts_play(monkeypatch, capsys):
     result = run("watch", "--seed", "1", "--max-battles", "1")
     assert result.returncode == 0, result.stderr
     assert "観戦: agent=random seed=1" in result.stdout
+
+
+# ---- 「q」の確認 ----
+
+# 連勝しているときに「q」を入れると、確かめてからやめる。断れば、同じ質問に戻る。連勝が無ければ、確かめずにやめる
+@pytest.mark.parametrize("win_streak, answers, expected", [
+    (0, ["q"], None), (3, ["q", "y"], None), (3, ["q", "n", "1"], 0), (3, ["q", "", "q", "s", "2"], 1)])
+def test_quit_is_confirmed_during_streak(win_streak, answers, expected):
+    observation = _turn_observation(win_streak)
+    prompts = []
+
+    def input_fn(prompt):
+        prompts.append(prompt)
+        return answers[len(prompts) - 1]
+
+    agent = HumanAgent(input_fn, lambda line: None, can_pause=True)
+    if expected is None:
+        with pytest.raises(QuitGame):
+            agent.choose_action(observation)
+    else:
+        assert agent.choose_action(observation).index == expected
+    assert len(prompts) == len(answers)
+    confirmations = [prompt for prompt in prompts if "やめますか" in prompt]
+    assert len(confirmations) == (answers.count("q") if win_streak else 0)
+    # 対戦中は中断できないので、「やすむ」は勧めない
+    assert all("3連勝" in prompt and "やすむ" not in prompt for prompt in confirmations)
+
+
+def _turn_observation(win_streak):
+    from test_greedy_agent import observe
+    observation = observe(["カビゴン"], "ギャラドス")
+    return dataclasses.replace(observation, context=dataclasses.replace(observation.context, win_streak=win_streak))
+
+
+# 対戦の合間なら、「やすむ」で続きを残せることも知らせる。断った後に「s」で中断できる
+def test_quit_confirmation_suggests_pause():
+    state = FactoryState(win_streak=2, player_team=generate_rental_candidates(1, 0, random.Random(0))[:3])
+    answers = iter(["q", "n", "s"])
+    prompts = []
+
+    def input_fn(prompt):
+        prompts.append(prompt)
+        return next(answers)
+
+    agent = HumanAgent(input_fn, lambda line: None, can_pause=True)
+    with pytest.raises(PauseGame):
+        FactoryChallenge(agent, random.Random(0), state).play_next()
+    assert "2連勝" in prompts[1] and "やすむ" in prompts[1]
