@@ -218,3 +218,14 @@ def test_advice_shows_reasons():
     index = next(i for i, line in enumerate(lines) if "助言（greedy）" in line)
     assert "10まんボルト" in lines[index]
     assert "10まんボルト: 1ターンあたり" in lines[index + 1] and "のしかかり" in lines[index + 2]
+
+
+# 根拠があるのは、行動と交代先だけ。どの技も効かずランダムに選んだときは、行動にも根拠が無い
+def test_has_reason():
+    agent = GreedyAgent(random.Random(0))
+    reasons = {name: agent.has_reason(name) for name in ("rentals", "order", "action", "replacement", "trade")}
+    assert reasons == {"rentals": False, "order": False, "action": True, "replacement": True, "trade": False}
+    agent.choose_action(observe(["カビゴン"], "ゲンガー", ["のしかかり", "ねむる"]))
+    assert not agent.has_reason("action")
+    agent.choose_action(observe(["カビゴン"], "ギャラドス", ["のしかかり", "ねむる"]))
+    assert agent.has_reason("action")

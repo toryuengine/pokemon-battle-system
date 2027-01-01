@@ -16,6 +16,9 @@ class RandomAgent(FactoryAgent):
         self.switch_chance = switch_chance
         self.trade_chance = trade_chance
 
+    def has_reason(self, decision: str) -> bool:
+        return False
+
     def choose_rentals(self, observation: RentalObservation) -> Sequence[int]:
         return self.rng.sample(range(len(observation.candidates)), rules.TEAM_SIZE)
 

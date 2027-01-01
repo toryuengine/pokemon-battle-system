@@ -9,7 +9,8 @@ advisor に別の Agent を渡すと、判断のたびにその Agent の選択�
 import re
 from typing import Callable, List, Optional, Sequence, Tuple
 
-from agents.base import FactoryAgent
+from agents.base import (DECISION_ACTION, DECISION_ORDER, DECISION_RENTALS, DECISION_REPLACEMENT, DECISION_TRADE,
+                         FactoryAgent)
 from factory import rules
 from factory.observation import (BattleEndObservation, OrderObservation, RentalObservation, TradeObservation,
                                  TurnAction, TurnObservation)
@@ -81,7 +82,10 @@ class HumanAgent(FactoryAgent):
             raise PauseGame(before_rental)
         return text
 
-    def _advise(self, text: str):
+    # 助言を見せる。ランダムに選んだだけの判断は、根拠があるように見えないよう、中身を見せない
+    def _advise(self, decision: str, text: str):
+        if not self.advisor.has_reason(decision):
+            text = "なし（この判断はランダムにしか選べません）"
         self.show(f"  助言（{self.advisor_name}）: {text}")
 
     # ---- 判断 ----
@@ -92,8 +96,9 @@ class HumanAgent(FactoryAgent):
             lines = pokemon_detail(pokemon)
             self.show(f"{number}. {lines[0]}", *lines[1:])
         if self.advisor is not None:
+            # 助言を見せないときも、観測は渡す（相手の持ち物の推測等に使う Agent があるため）
             advice = self.advisor.choose_rentals(observation)
-            self._advise(" ".join(str(index + 1) for index in advice))
+            self._advise(DECISION_RENTALS, " ".join(str(index + 1) for index in advice))
         count = len(observation.candidates)
         while True:
             numbers = _parse_numbers(self._ask_between_battles(
@@ -113,7 +118,7 @@ class HumanAgent(FactoryAgent):
             self.show(f"{number}. {lines[0]}", *lines[1:])
         if self.advisor is not None:
             advice = self.advisor.choose_order(observation)
-            self._advise(" ".join(str(index + 1) for index in advice))
+            self._advise(DECISION_ORDER, " ".join(str(index + 1) for index in advice))
         size = len(observation.team)
         while True:
             text = self._ask_between_battles(f"並び順を番号で（例: 2 1 3。空ならこのまま）{HELP_TEXT}",
@@ -131,11 +136,11 @@ class HumanAgent(FactoryAgent):
         self.show("", *battle_state(observation))
 
     def _choose_from(self, observation: TurnObservation, actions: Sequence[TurnAction], prompt: str,
-                     advice: Optional[TurnAction], reasons: Sequence[str] = ()) -> TurnAction:
+                     decision: str, advice: Optional[TurnAction], reasons: Sequence[str] = ()) -> TurnAction:
         for number, action in enumerate(actions, 1):
             self.show(f"  {number}. {action_text(action, observation)}")
         if advice is not None:
-            self._advise(action_text(advice, observation))
+            self._advise(decision, action_text(advice, observation))
             self.show(*[f"    {line}" for line in reasons])
         while True:
             numbers = _parse_numbers(self._ask(f"{prompt} {HELP_TEXT} > "))
@@ -147,7 +152,8 @@ class HumanAgent(FactoryAgent):
         self._show_turn(observation)
         advice = self.advisor.choose_action(observation) if self.advisor is not None else None
         reasons = self.advisor.explain_action() if self.advisor is not None else ()
-        return self._choose_from(observation, observation.legal_actions, "行動を選んでください", advice, reasons)
+        return self._choose_from(observation, observation.legal_actions, "行動を選んでください", DECISION_ACTION, advice,
+                                 reasons)
 
     def choose_replacement(self, observation: TurnObservation, reason: str) -> int:
         self._show_turn(observation)
@@ -156,7 +162,7 @@ class HumanAgent(FactoryAgent):
             advice = TurnAction.switch(self.advisor.choose_replacement(observation, reason))
         prompt = {"faint": "次に出すポケモンは？", "u_turn": "とんぼがえりで交代するポケモンは？",
                   "baton_pass": "バトンタッチで交代するポケモンは？"}.get(reason, "交代するポケモンは？")
-        return self._choose_from(observation, observation.legal_actions, prompt, advice).index
+        return self._choose_from(observation, observation.legal_actions, prompt, DECISION_REPLACEMENT, advice).index
 
     def choose_trade(self, observation: TradeObservation) -> Optional[Tuple[int, int]]:
         self._last_team = observation.team
@@ -169,7 +175,7 @@ class HumanAgent(FactoryAgent):
             self.show(f"  {number}. {pokemon_name(pokemon_id)}")
         if self.advisor is not None:
             advice = self.advisor.choose_trade(observation)
-            self._advise("交換しない" if advice is None else
+            self._advise(DECISION_TRADE, "交換しない" if advice is None else
                          f"{advice[0] + 1} と {advice[1] + 1} を交換")
         team_size, opponent_size = len(observation.team), len(observation.opponent_pokemon_ids)
         while True:

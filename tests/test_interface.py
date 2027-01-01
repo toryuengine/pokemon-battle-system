@@ -217,15 +217,40 @@ def _rental_observation():
     return RentalObservation(CONTEXT, tuple(generate_rental_candidates(1, 0, random.Random(0))))
 
 
+# 根拠を持って選ぶ Agent（中身はランダムだが、根拠があると答える）
+class ReasonedAgent(RandomAgent):
+    def has_reason(self, decision):
+        return True
+
+
 # 助言の Agent を付けると、判断のたびにその選択が表示される（実際の選択は人間の入力のまま）
 def test_advisor_is_shown():
     input_fn, _ = scripted_input(rentals="4 5 6")
     output = []
-    agent = HumanAgent(input_fn, output.append, advisor=RandomAgent(random.Random(0)), advisor_name="random")
+    agent = HumanAgent(input_fn, output.append, advisor=ReasonedAgent(random.Random(0)), advisor_name="test")
     chosen = agent.choose_rentals(_rental_observation())
 
     assert chosen == [3, 4, 5]
-    assert any(line.startswith("  助言（random）: ") for line in output)
+    (advice,) = [line for line in output if line.startswith("  助言（test）: ")]
+    expected = ReasonedAgent(random.Random(0)).choose_rentals(_rental_observation())
+    assert advice == "  助言（test）: " + " ".join(str(index + 1) for index in expected)
+
+
+# ランダムに選んだだけの判断は、助言の中身を出さずに、そう断る
+# 貪欲法なら、レンタル・並び順・交換がそうで、行動と交代先は中身が出る
+def test_random_decisions_are_not_shown_as_advice():
+    input_fn, _ = scripted_input(trade="2 1")
+    output = []
+    cli.play(69, "greedy", input_fn=input_fn, output_fn=output.append)
+    advice = {}
+    section = None
+    for line in output:
+        if line.startswith("==="):
+            section = line.split()[1]
+        elif line.startswith("  助言（greedy）: "):
+            advice.setdefault(section, set()).add("ランダムにしか選べません" in line)
+    assert advice["レンタル"] == advice["交換"] == {True}
+    assert False in advice["対戦前"] and True in advice["対戦前"]  # 並び順と、その後の対戦中の行動
 
 
 # ---- 観戦 ----
