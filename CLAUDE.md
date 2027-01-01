@@ -64,7 +64,7 @@
 
 **C2. フェーズ2：ユーザーが遊べる形（`src/interface/`）**
 - ✅ 人間用の `FactoryAgent`（`interface/human_agent.py`）と、1戦ずつ進める画面（`interface/cli.py` の `play`。`FactoryChallenge.play_next`）。助言の表示（`--advisor`）、AIの観戦（`watch`）、自動プレイの入口（`auto`）。観測に見える出来事（`TurnObservation.new_events`）と `FactoryAgent.on_battle_end` を足した（2026-10-20）
-- [ ] 人間のプレイ記録（観測と選んだ行動）を保存する。模倣学習（6節の5）の前に要る
+- ✅ 人間のプレイ記録（観測と選んだ行動）を `records/` に保存する（`interface/play_log.py`。観測の項目を変えたら `LOG_VERSION` を上げる。2027-01-01）
 
 **D. 後回し・気づいている問題**
 - ✅ README の「既知のバグ」（ターン終了時の処理・瀕死の交代のタイミング等）と「⚠️ 本編と違う箇所」の技、体重のデータは2026-10-09に直した（再現テストは `tests/test_battle.py`）

@@ -19,7 +19,7 @@ from agents.base import FactoryAgent
 from agents.registry import AGENTS, make_agent
 from factory import rules
 from factory.challenge import BattleRecord, FactoryChallenge
-from interface import save_file
+from interface import play_log, save_file
 from interface.human_agent import QUIT_COMMANDS, HumanAgent, PauseGame, QuitGame
 from interface.save_file import SaveError, read_save, restore_rng, restore_state, take_snapshot, write_save
 from interface.spectator import SpectatorAgent
@@ -85,8 +85,10 @@ def _ask_resume(save_path: Path, input_fn, output_fn) -> Optional[dict]:
 
 # save_pathは「やすむ」のセーブファイル（省くと save/play.json）。続きから始めるときは、乱数・ネジキのバグ・相手の Agent は
 # 中断したときのものを使い、seed・nejiki_bug・opponent_name は使わない
+# is_recordedなら、観測と選んだ行動を records/ に記録する（interface/play_log.py）
 def play(seed: Optional[int], advisor_name: Optional[str], input_fn=input, output_fn=print,
-         nejiki_bug: bool = False, opponent_name: Optional[str] = None, save_path: Optional[Path] = None):
+         nejiki_bug: bool = False, opponent_name: Optional[str] = None, save_path: Optional[Path] = None,
+         is_recorded: bool = True):
     save_path = save_path if save_path is not None else save_file.SAVE_PATH
     try:
         snapshot = _ask_resume(save_path, input_fn, output_fn)
@@ -108,6 +110,13 @@ def play(seed: Optional[int], advisor_name: Optional[str], input_fn=input, outpu
         nejiki_bug, opponent_name = snapshot["nejiki_bug"], snapshot["opponent"]
     advisor = make_agent(advisor_name, random.Random(f"advisor-{seed}")) if advisor_name else None
     agent = HumanAgent(input_fn, output_fn, advisor=advisor, advisor_name=advisor_name or "AI", can_pause=True)
+    if is_recorded:
+        from experiments.evaluate import current_commit
+        started_at = play_log.now()
+        # 続きから始めたときは、シードから同じ挑戦を作り直せないので、シードは残さない
+        settings = play_log.make_settings(started_at, current_commit(), seed if snapshot is None else None,
+                                          advisor_name, opponent_name, nejiki_bug, snapshot is not None)
+        agent = play_log.RecordingAgent(agent, play_log.new_log_path(started_at), settings, output_fn)
     challenge = FactoryChallenge(agent, rng, state, nejiki_bug=nejiki_bug,
                                  opponent_agent=_make_opponent(opponent_name, seed))
     # 今の戦に入る前（レンタルの前）の状態。レンタルの途中で中断したら、候補を作る前に戻して保存する
@@ -160,6 +169,7 @@ def main(arguments: Optional[Sequence[str]] = None):
     play_parser.add_argument("--seed", type=int, default=None)
     play_parser.add_argument("--advisor", choices=sorted(AGENTS), default=None, help="助言を表示する Agent")
     play_parser.add_argument("--save-file", type=Path, default=None, help="「やすむ」で保存するファイル（省くと save/play.json）")
+    play_parser.add_argument("--no-record", action="store_true", help="プレイの記録（records/）を残さない")
 
     watch_parser = sub.add_parser("watch", help="AIの挑戦を表示しながら見る")
     watch_parser.add_argument("--agent", choices=sorted(AGENTS), default="random")
@@ -180,7 +190,7 @@ def main(arguments: Optional[Sequence[str]] = None):
     args = parser.parse_args(arguments)
     if args.mode == "play":
         play(args.seed, args.advisor, nejiki_bug=args.nejiki_bug, opponent_name=args.opponent,
-             save_path=args.save_file)
+             save_path=args.save_file, is_recorded=not args.no_record)
     elif args.mode == "watch":
         watch(args.agent, args.seed, args.max_battles, args.pause, nejiki_bug=args.nejiki_bug,
               opponent_name=args.opponent)
