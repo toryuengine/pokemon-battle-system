@@ -409,6 +409,47 @@ def test_resolve_faints_from_policy():
     assert team.active_index == 2
 
 
+# とんぼがえり・バトンタッチの交代先を選ぶポリシーの中で複製し、続きを進めると、元と同じ展開になる
+# （相手が先に行動したとき・まだのとき・持ち物や特性・設置技が絡むときを含む）
+@pytest.mark.parametrize("move_name", ["とんぼがえり", "バトンタッチ"])
+def test_resume_self_switch_from_policy(move_name):
+    def choose_last(battle, trainer, candidates, reason):
+        return candidates[-1]
+
+    compared = {True: 0, False: 0}
+    for seed in range(60):
+        clones = []
+
+        def policy(battle, trainer, candidates, reason):
+            if reason != "faint":
+                clone = battle.clone()
+                clone.trainer1.replacement_policy = clone.trainer2.replacement_policy = choose_last
+                own = clone.trainer1 if trainer is battle.trainer1 else clone.trainer2
+                opponent_acts = clone.will_still_act(clone.get_opponent(own.active))
+                is_over = clone.resume_self_switch(own, candidates[-1], reason)
+                clones.append((battle.turn, clone, is_over, opponent_acts))
+            return candidates[-1]
+
+        battle = make_random_battle(seed)
+        for trainer in (battle.trainer1, battle.trainer2):
+            trainer.switch_policy, trainer.replacement_policy = None, policy
+            for pokemon in trainer.party:
+                pokemon.moves[0] = create_move(move_id_of(move_name))
+        battle.begin_battle()
+        is_over = False
+        while not is_over and battle.turn < 30:
+            is_over = battle.play_turn()
+            # 複製では、とんぼがえり自体の"move_result"だけが記録されない
+            actual = [entry for entry in event_tuples(battle) if entry[1] != "move_result"]
+            for turn, clone, clone_is_over, opponent_acts in clones:
+                if turn == battle.turn:
+                    assert [entry for entry in event_tuples(clone) if entry[1] != "move_result"] == actual
+                    assert clone_is_over == is_over
+                    assert clone.rng.getstate() == battle.rng.getstate()
+                    compared[opponent_acts] += 1
+    assert min(compared.values()) > 30
+
+
 # 乱数を省略しても複製できる。複製できないものが状態に紛れ込んだら、黙って共有せずにエラーになる
 def test_clone_without_rng_and_with_unsupported_value():
     battle = Battle(make("カビゴン", ["のしかかり"]), make("ハガネール", ["のしかかり"]))

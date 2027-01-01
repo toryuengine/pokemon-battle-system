@@ -14,7 +14,7 @@ from agents.team_agent import TeamEvaluatingAgent
 from agents.team_evaluation import CandidateResult, race_candidates
 from agents.win_rate import build_current_battle
 from battlelogic.battle import Battle
-from factory.observation import ACTION_SWITCH, TurnAction, TurnObservation
+from factory.observation import ACTION_SWITCH, OWNER_OPPONENT, TurnAction, TurnObservation
 from readpokemondata import load_move_data
 
 
@@ -105,18 +105,32 @@ class SearchAgent(TeamEvaluatingAgent):
         # 観測はターンの頭（start_turnの後）のものなので、そのターンの行動から始める
         return self._search(observation, actions, lambda battle: battle.resolve_turn(*battle.choose_actions()))
 
-    # 倒れた後に出す個体も、同じように試して選ぶ
-    # とんぼがえり・バトンタッチは技の途中で、仮の対戦をそこから始められないので、貪欲法で選ぶ
+    # 倒れた後・とんぼがえり・バトンタッチで出す個体も、同じように試して選ぶ
     def choose_replacement(self, observation: TurnObservation, reason: str) -> int:
         self._is_searched = False
         greedy = TurnAction.switch(super().choose_replacement(observation, reason))
-        if reason != "faint" or len(observation.legal_actions) == 1:
+        if len(observation.legal_actions) == 1:
             return greedy.index
         actions = [greedy] + [action for action in observation.legal_actions if action != greedy]
 
-        # ターン終了時の処理は済んでいるので、両者の倒れた個体の代わりを出すところから始める
-        def advance(battle: Battle) -> bool:
+        # 瀕死なら、ターン終了時の処理は済んでいるので、両者の倒れた個体の代わりを出すところから始める
+        def advance_from_faint(battle: Battle) -> bool:
             battle.resolve_faints()
             return battle.is_battle_over()
 
+        # とんぼがえり・バトンタッチなら、交代するところから始め、そのターンの残りを済ませる
+        opponent_acted = self._memory.acted_turns.get(OWNER_OPPONENT) == observation.turn
+
+        def advance_from_self_switch(battle: Battle) -> bool:
+            opponent = battle.pokemon2
+            if not opponent_acted and not battle.is_fainted(opponent):
+                # 相手は、交代する前の個体に向けて技を選んでいる。何を選んだかは見えないので、相手の思考で選ぶ
+                opponent.current_status.selected_move_this_turn = battle.select_move(opponent)
+                # とんぼがえりを本体に受けた相手は、きあいパンチを出せない
+                if reason == "u_turn" and not battle.has_substitute(opponent):
+                    opponent.current_status.damaged_by_this_turn = battle.pokemon1
+            new_index = battle.choose_replacement(battle.trainer1, reason)
+            return battle.resume_self_switch(battle.trainer1, new_index, reason)
+
+        advance = advance_from_faint if reason == "faint" else advance_from_self_switch
         return self._search(observation, actions, advance).index

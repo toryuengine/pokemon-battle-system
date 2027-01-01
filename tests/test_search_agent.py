@@ -10,7 +10,7 @@ from battlelogic.battle import Battle
 from experiments.compare import make_context, make_teams
 from factory.battle_runner import run_factory_battle
 from factory.hint import make_hint
-from factory.observation import TurnAction
+from factory.observation import TurnAction, VisibleEvent
 from test_greedy_agent import observe
 
 
@@ -76,6 +76,36 @@ def test_first_action_agent():
     agent = FirstActionAgent(random.Random(0), TurnAction.move(0))
     assert [agent.choose_action(observation).index for _ in range(2)] == [0, 1]
     assert FirstActionAgent(random.Random(0), TurnAction.switch(2)).choose_action(observation).index == 1
+
+
+# ---- とんぼがえり・バトンタッチの交代先 ----
+
+def replacement_observation(events=()):
+    observation = observe(["カビゴン", "ガブリアス", "ハピナス"], "ゲンガー", ["のしかかり"])
+    actions = (TurnAction.switch(1), TurnAction.switch(2))
+    return dataclasses.replace(observation, legal_actions=actions, new_events=observation.new_events + tuple(events))
+
+
+# 交代先も試して選び、根拠を出す。相手がまだ行動していなければ、出てきた個体が相手の技を受けるところから、
+# 行動し終えていれば、ターン終了時の処理から始める
+@pytest.mark.parametrize("reason", ["u_turn", "baton_pass"])
+@pytest.mark.parametrize("opponent_acted", [True, False])
+def test_self_switch_replacement(monkeypatch, reason, opponent_acted):
+    acted = []
+    original = Battle.resume_self_switch
+
+    def watch(battle, trainer, new_index, given_reason):
+        assert given_reason == reason and trainer is battle.trainer1
+        acted.append(not battle.will_still_act(battle.pokemon2))
+        return original(battle, trainer, new_index, given_reason)
+
+    monkeypatch.setattr(Battle, "resume_self_switch", watch)
+    event = VisibleEvent(1, "move", "opponent", 0, {"move_id": 0, "is_original": True})
+    observation = replacement_observation([event] if opponent_acted else [])
+    agent = search_agent()
+    assert agent.choose_replacement(observation, reason) in (1, 2)
+    assert len(acted) >= 60 - 1 and set(acted) == {opponent_acted}
+    assert sorted(line.split(":")[0] for line in agent.explain_action()) == ["ガブリアスに交代", "ハピナスに交代"]
 
 
 # ---- 対戦全体 ----
