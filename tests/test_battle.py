@@ -12,7 +12,7 @@ from battlelogic import battle as battle_module
 from battlelogic import damage as damage_module
 from battlelogic.battle import Battle
 from battlelogic.damage import calculate_damage, get_weather_power_multiplier
-from battlelogic.type_chart import get_multiplier
+from battlelogic.type_chart import get_multiplier, resolve_type_id, sort_by_chart_order
 from factory.battle_runner import OpponentKnowledge
 from item.itemfactory import create_item
 from move.movefactory import create_move
@@ -1586,3 +1586,33 @@ def test_future_sight_and_perish_song_can_defeat_both_sides():
     battle.pokemon2.current_status.perish_turns_remaining = 1
     assert battle.process_end_of_turn()
     assert battle.trainer1.is_defeated() and battle.trainer2.is_defeated()
+
+
+# ---- タイプ相性の倍率を掛ける順番 ----
+
+# 守る側のタイプは、原作の相性表の順に並ぶ（タイプ1・タイプ2のどちらに書いてあっても同じ）
+# こおり→ほのお、ノーマル・かくとう・ゴースト→ゴーストだけは、番号順ではなく最後になる
+@pytest.mark.parametrize("attack, first, last", [
+    ("でんき", "ひこう", "ドラゴン"), ("くさ", "みず", "ひこう"), ("いわ", "ほのお", "かくとう"),
+    ("こおり", "ひこう", "ほのお"), ("こおり", "じめん", "ほのお"), ("ほのお", "ほのお", "いわ"),
+    ("ゴースト", "あく", "ゴースト"), ("かくとう", "あく", "ゴースト"), ("あく", "ゴースト", "あく")])
+def test_type_chart_order(attack, first, last):
+    attack, first, last = resolve_type_id(attack), resolve_type_id(first), resolve_type_id(last)
+    assert sort_by_chart_order(attack, (first, last)) == [first, last]
+    assert sort_by_chart_order(attack, (last, first)) == [first, last]
+    assert sort_by_chart_order(attack, (first, None)) == [first]
+
+
+# カイリュー（ドラゴン・ひこう）へのでんき技は、2倍→半減の順なので、奇数のダメージでも1減らない
+# リザードン（ほのお・ひこう）へのこおり技も同じ
+@pytest.mark.parametrize("name, move_name", [("カイリュー", "10まんボルト"), ("リザードン", "れいとうビーム")])
+def test_opposite_effectiveness_does_not_lose_damage(name, move_name):
+    attacker, defender = make("カビゴン", [move_name]), make(name, ["ねむる"])
+    neutral = make(name, ["ねむる"])
+    neutral.type1, neutral.type2 = resolve_type_id("ノーマル"), None
+    damages = set()
+    for seed in range(60):
+        damage = calculate_damage(attacker, defender, attacker.moves[0], is_critical=False, rng=random.Random(seed))
+        assert damage == calculate_damage(attacker, neutral, attacker.moves[0], is_critical=False, rng=random.Random(seed))
+        damages.add(damage % 2)
+    assert damages == {0, 1}

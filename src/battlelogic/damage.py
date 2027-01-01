@@ -147,7 +147,7 @@ def calculate_base_damage(attacker, defender, move, power, weather=None, screen_
     power = int(power * attacker_item.get_power_multiplier(attacker, move) * ability_power_multiplier)
 
     # ここから先は第4世代のダメージ式の順番どおりに、補正を1つ掛けるたびに切り捨てる
-    #   ((((Lv×2÷5+2)×威力×攻撃÷50)÷防御)×Mod1+2)×急所×Mod2×乱数÷100×タイプ一致×タイプ1×タイプ2×Mod3
+    #   ((((Lv×2÷5+2)×威力×攻撃÷50)÷防御)×Mod1+2)×急所×Mod2×乱数÷100×タイプ一致×タイプ相性（1つずつ）×Mod3
     #   Mod1: やけど・壁・天候・もらいび、Mod2: いのちのたま・メトロノーム、Mod3: たつじんのおび・いろめがね・フィルター・半減実
     damage = (2 * attacker.level // 5 + 2) * power * attack_stat // 50 // defense_stat
 
@@ -209,7 +209,8 @@ def calculate_damage(attacker, defender, move, weather=None, screen_active=False
         damage = int(damage * attacker_ability.stab_multiplier)
 
     for factor in get_move_effectiveness_factors(move, defender, ignore_ghost_immunity):
-        damage = int(damage * factor)
+        # 原作の割り算は、0になるなら1にする
+        damage = max(1, int(damage * factor))
     effectiveness = get_move_effectiveness(move, defender, ignore_ghost_immunity)
     if effectiveness == 0:
         return 0

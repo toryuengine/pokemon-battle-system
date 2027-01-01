@@ -16,7 +16,7 @@ from typing import List, Optional
 from battlelogic.battle import BRICK_BREAK_ID, Battle
 from battlelogic.damage import calculate_base_damage
 from battlelogic.type_chart import TYPE_ID_FIGHTING, TYPE_ID_FLYING, TYPE_ID_GHOST, TYPE_ID_GROUND, TYPE_ID_NORMAL, \
-    get_multiplier, resolve_type_id
+    get_multiplier, resolve_type_id, sort_by_chart_order
 from move.base_move import BaseMove
 from move.movefactory import create_move
 from move.struggle import Struggle
@@ -67,17 +67,6 @@ def _move_type_id(battle: Battle, move: BaseMove) -> int:
     return resolve_type_id(move.type)
 
 
-# 守る側のタイプを、原作の相性表を調べる順に並べる。表はタイプの番号順で、ノーマル・かくとう→ゴーストだけ最後にある
-def _defender_types(move_type: int, defender: Pokemon) -> List[int]:
-    types = []
-    for type_id in (defender.type1, defender.type2):
-        if type_id is not None and type_id not in types:
-            types.append(type_id)
-    if move_type in (TYPE_ID_NORMAL, TYPE_ID_FIGHTING):
-        return sorted(types, key=lambda type_id: (type_id == TYPE_ID_GHOST, type_id))
-    return sorted(types)
-
-
 # タイプ1つ分の倍率を判定結果に反映する（UpateMoveStatusForTypeMul）
 # 「効果なし」の後に「ばつぐん」のタイプがあると、両方が付いたままになる。例えば、じめん技はエアームド（はがね・ひこう）に
 # 「効果なし」かつ「ばつぐん」になり、原作の相手は、ばつぐんの技を持っていると思い込む
@@ -111,7 +100,7 @@ def _party_effectiveness(battle: Battle, move: BaseMove, attacker: Pokemon, defe
     if (move_type == TYPE_ID_GROUND and battle.get_ability(defender).is_levitating
             and not attacker_ability.ignores_target_ability and not defender.held_item.forces_grounded):
         return {INEFFECTIVE}
-    for type_id in _defender_types(move_type, defender):
+    for type_id in sort_by_chart_order(move_type, (defender.type1, defender.type2)):
         multiplier = get_multiplier(move_type, type_id)
         if multiplier == 0:
             if type_id == TYPE_ID_FLYING and defender.held_item.forces_grounded:
@@ -142,7 +131,7 @@ def _field_effectiveness(battle: Battle, move: BaseMove, attacker: Pokemon, defe
             or (defender.current_status.magnet_rise_turns_remaining > 0 and not defender.current_status.is_ingrained)):
         flags.add(FLOATING)
     else:
-        for type_id in _defender_types(move_type, defender):
+        for type_id in sort_by_chart_order(move_type, (defender.type1, defender.type2)):
             multiplier = get_multiplier(move_type, type_id)
             if multiplier == 0:
                 if type_id == TYPE_ID_FLYING and defender.is_forced_grounded:
