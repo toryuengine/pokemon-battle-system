@@ -6,6 +6,7 @@ import random
 from dataclasses import dataclass
 from typing import Optional, Sequence, Tuple
 
+from agents.base import FactoryAgent
 from agents.assumed_battle import build_own_pokemon
 from agents.greedy_agent import GreedyAgent
 from agents.opponent_memory import OpponentMemory
@@ -78,9 +79,10 @@ class WinRateEstimator:
 
 
 # 観測のとおりの状態の、仮の対戦を組み立てる。opponent_teamは、くじで決めた相手の3体
+# own_agentは自分の側の判断をする Agent（省略すると貪欲法）
 def build_current_battle(observation: TurnObservation, opponent_team: Sequence[FactoryPokemon], memory: OpponentMemory,
-                         rng: random.Random) -> Battle:
-    own = AgentSide(GreedyAgent(rng), 1, [view.pokemon for view in observation.own_team], observation.context,
+                         rng: random.Random, own_agent: Optional[FactoryAgent] = None) -> Battle:
+    own = AgentSide(own_agent or GreedyAgent(rng), 1, [view.pokemon for view in observation.own_team], observation.context,
                     observation.hint).make_trainer()
     own.party = [build_own_pokemon(view) for view in observation.own_team]
     own.active_index = observation.own_active_index
