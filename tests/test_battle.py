@@ -146,7 +146,7 @@ def test_protect_success_chance(monkeypatch, stall_count, roll, succeeds):
     user = make("カビゴン", ["まもる"])
     battle = Battle(user, make("ハガネール", ["だましうち"]))
     user.current_status.protect_stall_counter = stall_count
-    monkeypatch.setattr(battle_module.random, "random", lambda: roll)
+    monkeypatch.setattr(random.Random, "random", lambda self: roll)
     battle.perform_protect(user)
     assert user.current_status.is_protected is succeeds
 
@@ -178,7 +178,7 @@ def test_fire_move_thaws_target(monkeypatch):
     defender = make("カビゴン", ["だましうち"])
     battle = Battle(attacker, defender)
     defender.current_status.status_condition = "freeze"
-    monkeypatch.setattr(battle_module.random, "random", lambda: 0.99)  # やけどの追加効果を出さない
+    monkeypatch.setattr(random.Random, "random", lambda self: 0.99)  # やけどの追加効果を出さない
     battle.use_move(attacker, defender, attacker.moves[0])
     assert defender.current_status.status_condition is None
 
@@ -197,7 +197,7 @@ def test_flare_blitz_thaws_user(monkeypatch):
     user = make("ゴウカザル", ["フレアドライブ"])
     battle = Battle(user, make("カビゴン", ["だましうち"]))
     user.current_status.status_condition = "freeze"
-    monkeypatch.setattr(battle_module.random, "random", lambda: 0.99)  # 自然には解けない
+    monkeypatch.setattr(random.Random, "random", lambda self: 0.99)  # 自然には解けない
     assert battle.can_act(user, user.moves[0])
     assert user.current_status.status_condition is None
 
@@ -364,7 +364,7 @@ def test_damage_formula_rounding(monkeypatch):
     attacker = make("ゴウカザル", ["かえんほうしゃ"])
     defender = make("ハガネール", ["だましうち"])
     move = attacker.moves[0]
-    monkeypatch.setattr(damage_module.random, "randint", lambda low, high: 100)
+    monkeypatch.setattr(random, "randint", lambda low, high: 100)
     damage = calculate_damage(attacker, defender, move, weather="sun", is_critical=False)
 
     expected = (2 * 50 // 5 + 2) * move.power * attacker.status.spatk // 50 // defender.status.spdef
