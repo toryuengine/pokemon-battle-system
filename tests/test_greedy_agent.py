@@ -5,7 +5,8 @@ import random
 import pytest
 
 import battlelogic.battle as battle_module
-from agents.assumed_battle import build_assumed_battle, estimate_damage_ratios, opponent_ability_candidates
+from agents.assumed_battle import (build_assumed_battle, default_opponent_candidates, estimate_damage_ratios,
+                                   opponent_ability_candidates)
 from agents.greedy_agent import GreedyAgent
 from agents.registry import make_agent
 from factory.battle_runner import AgentSide, run_factory_battle
@@ -157,13 +158,13 @@ def test_estimate_matches_engine(monkeypatch, moves, changes):
     monkeypatch.setattr(battle_module, "roll_critical", lambda *args, **kwargs: False)
     observation = observe(["カビゴン"], "カビゴン", moves, **changes)
     estimates = estimate_damage_ratios(observation, 0)
-    ability_ids = opponent_ability_candidates(observation.opponent_active)
+    candidates = default_opponent_candidates(observation)
     rng = random.Random(0)
     times = 600
     for slot in range(len(moves)):
         total = 0
         for index in range(times):
-            battle = build_assumed_battle(observation, 0, ability_ids[index % len(ability_ids)])
+            battle = build_assumed_battle(observation, 0, candidates[index % len(candidates)])
             battle.rng = rng
             own, opponent = battle.pokemon1, battle.pokemon2
             total += battle.use_move(own, opponent, own.moves[slot])["damage"] / opponent.status.hp

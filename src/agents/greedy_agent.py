@@ -6,7 +6,7 @@ random-noswitch（技もランダム）との成績の差が、そのまま技�
 import random
 from typing import Dict, List, Sequence
 
-from agents.assumed_battle import estimate_damage_ratios
+from agents.assumed_battle import OpponentCandidate, default_opponent_candidates, estimate_damage_ratios
 from agents.random_agent import RandomAgent
 from factory.observation import (ACTION_MOVE, OWNER_OWN, OrderObservation, TurnAction, TurnObservation)
 from readpokemondata import load_move_data
@@ -35,6 +35,10 @@ class GreedyAgent(RandomAgent):
             elif event.kind == "move":
                 self._used_move_ids.add(event.data["move_id"])
 
+    # 相手の場の個体の、見えないところの候補。セットを推測する Agent は、ここを上書きする
+    def _opponent_candidates(self, observation: TurnObservation) -> Sequence[OpponentCandidate]:
+        return default_opponent_candidates(observation)
+
     def choose_order(self, observation: OrderObservation) -> Sequence[int]:
         self._forget_battle()
         return super().choose_order(observation)
@@ -49,7 +53,8 @@ class GreedyAgent(RandomAgent):
         if moves[0].index is None:
             return moves[0]
         self._last_ratios = estimate_damage_ratios(
-            observation, observation.own_active_index, observation.turn - self._switched_in_turn, self._used_move_ids)
+            observation, observation.own_active_index, observation.turn - self._switched_in_turn, self._used_move_ids,
+            self._opponent_candidates(observation))
         self._last_move_ids = [view.move_id for view in observation.own_active.moves]
         best = max(moves, key=lambda action: self._last_ratios[action.index])
         return best if self._last_ratios[best.index] > 0 else self.rng.choice(moves)
@@ -61,7 +66,9 @@ class GreedyAgent(RandomAgent):
         # 相手も倒れていて次が分からないなら、並び順のまま出す
         if observation.opponent_active is None or observation.opponent_active.is_fainted:
             return candidates[0]
-        return max(candidates, key=lambda index: max(estimate_damage_ratios(observation, index).values()))
+        opponents = self._opponent_candidates(observation)
+        return max(candidates, key=lambda index: max(
+            estimate_damage_ratios(observation, index, candidates=opponents).values()))
 
     # 直前の choose_action で使った見積もりを、大きい順に並べる
     def explain_action(self) -> List[str]:

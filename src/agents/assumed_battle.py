@@ -3,7 +3,8 @@
 Agent は相手の Pokemon を見られないので、分からないところを仮定で埋めた相手を作り、対戦エンジンの計算をそのまま使う
 （CLAUDE.md 3.3節の、仮の状態での計算）。仮定・数式・限界は docs/ai-greedy.md に書いてある。
 """
-from typing import Dict, List, Optional
+from dataclasses import dataclass
+from typing import Dict, List, Optional, Sequence
 
 from ability.abilityfactory import create_ability
 from battlelogic.battle import BRICK_BREAK_ID, SOLAR_BEAM_ID, Battle
@@ -35,6 +36,18 @@ _DAMAGE_VOLATILES = {
     "ingrained": "is_ingrained",
     "magnet_rise": "magnet_rise_turns_remaining",
 }
+
+
+# 相手の場の個体の、見えないところの候補の1つ。probabilityは、候補どうしの重み（合計1）
+# indivisual_idがNoneなら、どのセットか分からないので、ASSUMED_EV・ASSUMED_NATUREで代わりにする
+# item_idは今持っている物（Noneなら、無い・分からない）
+@dataclass(frozen=True)
+class OpponentCandidate:
+    probability: float
+    ability_id: int
+    iv: int
+    indivisual_id: Optional[int] = None
+    item_id: Optional[int] = None
 
 
 # ダメージの乱数（85〜100%）の代わりに、真ん中の値を返す
@@ -77,16 +90,19 @@ def build_own_pokemon(view: OwnPokemonView, volatiles=()) -> Pokemon:
     return pokemon
 
 
-# 相手の1体を、見えている情報と仮定から作る。持ち物は、まだ持っているか分からないので無しとする
-def build_assumed_opponent(view: OpponentPokemonView, ability_id: int, iv: int, volatiles=()) -> Pokemon:
-    # セットの番号は仮のもの。セットで決まる値（努力値・性格・持ち物・技）は、すぐ下で全部置き換える
-    pokemon = Pokemon(view.pokemon_id, 0, iv=iv, gender=None, ability_id=ability_id)
-    base_stats = load_pokemon_data()[view.pokemon_id]["base_stats"]
-    ev = dict.fromkeys(base_stats, ASSUMED_EV)
-    pokemon.status = _parse_status(calc_stats(base_stats, ev, iv=iv, level=pokemon.level, nature=ASSUMED_NATURE))
-    pokemon.nature = ASSUMED_NATURE
+# 相手の1体を、見えている情報と候補（見えないところの仮定）から作る
+def build_assumed_opponent(view: OpponentPokemonView, candidate: OpponentCandidate, volatiles=()) -> Pokemon:
+    # セットが分からなければ仮に0番で作り、セットで決まる値（努力値・性格）を置き換える
+    pokemon = Pokemon(view.pokemon_id, candidate.indivisual_id or 0, iv=candidate.iv, gender=None,
+                      ability_id=candidate.ability_id)
+    if candidate.indivisual_id is None:
+        base_stats = load_pokemon_data()[view.pokemon_id]["base_stats"]
+        ev = dict.fromkeys(base_stats, ASSUMED_EV)
+        pokemon.status = _parse_status(calc_stats(base_stats, ev, iv=candidate.iv, level=pokemon.level,
+                                                  nature=ASSUMED_NATURE))
+        pokemon.nature = ASSUMED_NATURE
     pokemon.type1, pokemon.type2 = view.types
-    pokemon.item = None
+    pokemon.item = create_item(candidate.item_id) if candidate.item_id is not None else None
     pokemon.moves = []
     pokemon.current_status.current_hp = max(1, int(pokemon.status.hp * view.hp_ratio))
     _apply_status(pokemon, view.status_condition, volatiles)
@@ -102,9 +118,16 @@ def opponent_ability_candidates(view: OpponentPokemonView) -> List[int]:
     return list(load_pokemon_data()[view.pokemon_id]["ability"])
 
 
+# セットを推測しないときの候補。持ち物は分からないので無しとし、個体値は今の周のものとする
+def default_opponent_candidates(observation: TurnObservation) -> List[OpponentCandidate]:
+    ability_ids = opponent_ability_candidates(observation.opponent_active)
+    iv = rules.iv_for_round(observation.context.round_number)
+    return [OpponentCandidate(1 / len(ability_ids), ability_id, iv) for ability_id in ability_ids]
+
+
 # 自分のown_index番目が場にいるとして、仮の対戦を作る。場にいない個体なら、交代で出てきた直後（能力ランク等は無し）とする
 # turns_on_field・used_move_idsは、場の個体が出てから何ターン目か・どの技を使ったか（ねこだまし・とっておき用）
-def build_assumed_battle(observation: TurnObservation, own_index: int, opponent_ability_id: int,
+def build_assumed_battle(observation: TurnObservation, own_index: int, candidate: OpponentCandidate,
                          turns_on_field: int = 1, used_move_ids=()) -> Battle:
     is_active = own_index == observation.own_active_index
     own = build_own_pokemon(observation.own_team[own_index], observation.own_volatile if is_active else ())
@@ -112,9 +135,7 @@ def build_assumed_battle(observation: TurnObservation, own_index: int, opponent_
     own.current_status.used_move_ids = set(used_move_ids)
     if is_active and "substitute" in observation.own_volatile:
         own.current_status.substitute_hp = 1
-    opponent = build_assumed_opponent(observation.opponent_active, opponent_ability_id,
-                                      rules.iv_for_round(observation.context.round_number),
-                                      observation.opponent_volatile)
+    opponent = build_assumed_opponent(observation.opponent_active, candidate, observation.opponent_volatile)
     battle = Battle(own, opponent, rng=_MiddleRoll(), record_events=False)
     battle.stages1 = StatStages(**(observation.own_stages if is_active else {}))
     battle.stages2 = StatStages(**observation.opponent_stages)
@@ -144,10 +165,21 @@ def _damage_on_hit(battle: Battle, move: BaseMove) -> float:
     if not move.try_execute(battle, own, opponent) or _will_lose_focus(battle, move):
         return 0.0
     is_screen_active = move.id != BRICK_BREAK_ID and battle.is_screen_active(opponent, move)
-    damage = calculate_damage(own, opponent, move, battle.get_effective_weather(), is_screen_active, ignores_ghost,
-                              battle.get_stages(own), battle.get_stages(opponent), 1.0, own_ability, opponent_ability,
-                              is_critical=False, battle=battle, rng=battle.rng)
-    return damage * _average_hit_count(move)
+
+    def damage_of_hit(received_multiplier: float) -> int:
+        return calculate_damage(own, opponent, move, battle.get_effective_weather(), is_screen_active, ignores_ghost,
+                                battle.get_stages(own), battle.get_stages(opponent), received_multiplier, own_ability,
+                                opponent_ability, is_critical=False, battle=battle, rng=battle.rng)
+
+    damage = damage_of_hit(1.0) * _average_hit_count(move)
+    # 相手が半減実を持っているなら、最初の1発だけ半分になる
+    multiplier = 1.0
+    if not move.has_fixed_damage:
+        multiplier = opponent.held_item.get_received_damage_multiplier(
+            opponent, move, get_move_effectiveness(move, opponent, ignores_ghost))
+    if multiplier != 1.0:
+        damage += damage_of_hit(multiplier) - damage_of_hit(1.0)
+    return damage
 
 
 # きあいパンチは、攻撃を受けると失敗する。相手は攻撃してくると仮定するので、みがわりがいるか、相手が動けないときだけ成功とみなす
@@ -178,19 +210,22 @@ def _turns_needed(battle: Battle, move: BaseMove) -> int:
 
 
 # 自分のown_index番目の、技ごとの「1ターンあたりに減らせる相手のHPの割合」の見積もり（技の位置 → 0〜1）
-#   Σ(特性の候補) 命中率 × min(当たったときのダメージ, 相手の残りHP) ÷ 掛かるターン数 ÷ 相手の最大HP ÷ 候補の数
+#   Σ(相手の候補) 候補の確率 × 命中率 × min(当たったときのダメージ, 相手の残りHP) ÷ 掛かるターン数 ÷ 相手の最大HP
+# candidatesを省くと、特性だけを候補にする（default_opponent_candidates）
 def estimate_damage_ratios(observation: TurnObservation, own_index: int, turns_on_field: int = 1,
-                           used_move_ids=()) -> Dict[int, float]:
-    ability_ids = opponent_ability_candidates(observation.opponent_active)
+                           used_move_ids=(),
+                           candidates: Optional[Sequence[OpponentCandidate]] = None) -> Dict[int, float]:
+    if candidates is None:
+        candidates = default_opponent_candidates(observation)
     ratios = {}
     for move_view in observation.own_team[own_index].moves:
         if load_move_data()[str(move_view.move_id)]["category"] == CATEGORY_STATUS:
             ratios[move_view.slot] = 0.0
             continue
         total = 0.0
-        for ability_id in ability_ids:
+        for candidate in candidates:
             # 計算の途中で持ち物を使う等の変化が残るので、技ごとに作り直す
-            battle = build_assumed_battle(observation, own_index, ability_id, turns_on_field, used_move_ids)
+            battle = build_assumed_battle(observation, own_index, candidate, turns_on_field, used_move_ids)
             own, opponent = battle.pokemon1, battle.pokemon2
             move = own.moves[move_view.slot]
             remaining_hp = opponent.current_status.current_hp
@@ -198,6 +233,7 @@ def estimate_damage_ratios(observation: TurnObservation, own_index: int, turns_o
             turns = _turns_needed(battle, move)
             damage = min(_damage_on_hit(battle, move), remaining_hp)
             # 命中率の0は必中を表す
-            total += (hit_rate / 100 if hit_rate else 1.0) * damage / turns / opponent.status.hp
-        ratios[move_view.slot] = total / len(ability_ids)
+            total += (candidate.probability * (hit_rate / 100 if hit_rate else 1.0) * damage / turns
+                      / opponent.status.hp)
+        ratios[move_view.slot] = total
     return ratios
