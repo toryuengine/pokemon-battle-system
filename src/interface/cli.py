@@ -17,12 +17,16 @@ from typing import Callable, Optional, Sequence
 
 from agents.base import FactoryAgent
 from agents.registry import AGENTS, make_agent
+from agents.win_rate import WinRateEstimator
 from factory import rules
 from factory.challenge import BattleRecord, FactoryChallenge
 from interface import play_log, save_file
 from interface.human_agent import QUIT_COMMANDS, HumanAgent, PauseGame, QuitGame
 from interface.save_file import SaveError, read_save, restore_rng, restore_state, take_snapshot, write_save
 from interface.spectator import SpectatorAgent
+
+# 勝率の見積もりで、行動を選ぶたびに試す対戦の回数（100回で約0.5秒）
+WIN_RATE_BATTLES = 100
 
 
 # 1戦の結果のまとめ（勝敗・連勝・周クリアのBP）。対戦の直後（交換の前・負けたときの連勝のリセットの前）に作る
@@ -109,7 +113,10 @@ def play(seed: Optional[int], advisor_name: Optional[str], input_fn=input, outpu
         rng, state = restore_rng(snapshot), restore_state(snapshot)
         nejiki_bug, opponent_name = snapshot["nejiki_bug"], snapshot["opponent"]
     advisor = make_agent(advisor_name, random.Random(f"advisor-{seed}")) if advisor_name else None
-    agent = HumanAgent(input_fn, output_fn, advisor=advisor, advisor_name=advisor_name or "AI", can_pause=True)
+    # 勝率の見積もりは、助言の一部として出す。乱数を分けて、挑戦の中身・助言の選択に影響しないようにする
+    win_rate = WinRateEstimator(random.Random(f"win-rate-{seed}"), WIN_RATE_BATTLES) if advisor_name else None
+    agent = HumanAgent(input_fn, output_fn, advisor=advisor, advisor_name=advisor_name or "AI", can_pause=True,
+                       win_rate=win_rate)
     if is_recorded:
         from experiments.evaluate import current_commit
         started_at = play_log.now()

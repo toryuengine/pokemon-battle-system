@@ -11,6 +11,8 @@ from typing import Callable, List, Optional, Sequence, Tuple
 
 from agents.base import (DECISION_ACTION, DECISION_ORDER, DECISION_RENTALS, DECISION_REPLACEMENT, DECISION_TRADE,
                          FactoryAgent)
+from agents.win_rate import WinRateEstimator
+from experiments.stats import win_rate_interval
 from factory import rules
 from factory.observation import (BattleEndObservation, OrderObservation, RentalObservation, TradeObservation,
                                  TurnAction, TurnObservation)
@@ -45,11 +47,13 @@ def _parse_numbers(text: str) -> Optional[List[int]]:
 class HumanAgent(FactoryAgent):
     def __init__(self, input_fn: Callable[[str], str] = input, output_fn: Callable[[str], None] = print,
                  advisor: Optional[FactoryAgent] = None, advisor_name: str = "AI",
-                 can_pause: bool = False):
+                 can_pause: bool = False, win_rate: Optional[WinRateEstimator] = None):
         self.input_fn = input_fn
         self.output_fn = output_fn
         self.advisor = advisor
         self.advisor_name = advisor_name
+        # 渡すと、行動を選ぶたびに今の勝率の見積もりを出す
+        self.win_rate = win_rate
         # 「やすむ」を選べるようにするか（PauseGame を受け取って保存する呼び出し側だけがTrueにする）
         self.can_pause = can_pause
         # 直前の判断で見せた助言。見せていなければNone、見せたなら (中身,) で、中身は判断の戻り値と同じ形
@@ -111,6 +115,8 @@ class HumanAgent(FactoryAgent):
     def choose_rentals(self, observation: RentalObservation) -> Sequence[int]:
         self._win_streak = observation.context.win_streak
         self.shown_advice = None
+        if self.win_rate is not None:
+            self.win_rate.memory.see_rentals(observation)
         self.show("", f"=== レンタル  {context_text(observation)} ===", "最初の相手のヒント: " + hint_text(observation.hint))
         for number, pokemon in enumerate(observation.candidates, 1):
             lines = pokemon_detail(pokemon)
@@ -132,6 +138,8 @@ class HumanAgent(FactoryAgent):
     def choose_order(self, observation: OrderObservation) -> Sequence[int]:
         self._win_streak = observation.context.win_streak
         self.shown_advice = None
+        if self.win_rate is not None:
+            self.win_rate.memory.start_battle()
         self.narrator.reset()
         self._last_team = observation.team
         self.show("", f"=== 対戦前  {context_text(observation)} ===", "ヒント: " + hint_text(observation.hint))
@@ -155,6 +163,8 @@ class HumanAgent(FactoryAgent):
     def _show_turn(self, observation: TurnObservation):
         self._win_streak = observation.context.win_streak
         self.shown_advice = None
+        if self.win_rate is not None:
+            self.win_rate.memory.see_events(observation.new_events)
         self._last_team = tuple(view.pokemon for view in observation.own_team)
         self.show(*self.narrator.narrate(observation.new_events))
         self.show("", *battle_state(observation))
@@ -173,8 +183,17 @@ class HumanAgent(FactoryAgent):
                 return actions[numbers[0] - 1]
             self.show(f"1〜{len(actions)}の番号を1つ入れてください")
 
+    # 今の勝率の見積もりと、試した回数による誤差の範囲（95%信頼区間）を出す
+    def _show_win_rate(self, observation: TurnObservation):
+        estimate = self.win_rate.estimate(observation)
+        low, high = win_rate_interval(estimate.wins, estimate.battles)
+        self.show(f"  今の勝率の見積もり: 約{estimate.rate:.0%}（{low:.0%}〜{high:.0%}。"
+                  f"この先ダメージ重視で技を選んだ場合を{estimate.battles}回試した結果）")
+
     def choose_action(self, observation: TurnObservation) -> TurnAction:
         self._show_turn(observation)
+        if self.win_rate is not None:
+            self._show_win_rate(observation)
         advice = self.advisor.choose_action(observation) if self.advisor is not None else None
         reasons = self.advisor.explain_action() if self.advisor is not None else ()
         return self._choose_from(observation, observation.legal_actions, "行動を選んでください", DECISION_ACTION, advice,
@@ -192,6 +211,8 @@ class HumanAgent(FactoryAgent):
     def choose_trade(self, observation: TradeObservation) -> Optional[Tuple[int, int]]:
         self._win_streak = observation.context.win_streak
         self.shown_advice = None
+        if self.win_rate is not None:
+            self.win_rate.memory.see_trade(observation)
         self._last_team = observation.team
         self.show("", f"=== 交換  次は {context_text(observation)} ===", "次の相手のヒント: " + hint_text(observation.hint))
         self.show("自分の手持ち:")
