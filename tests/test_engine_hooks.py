@@ -8,7 +8,7 @@ from battlelogic.battle import Battle
 from move.movefactory import create_move
 from pokemon import Pokemon
 from readpokemondata import load_move_data, load_pokemon_data
-from trainer import Trainer
+from trainer import Trainer, random_switch_policy
 
 
 def pokemon_id_of(name):
@@ -249,3 +249,170 @@ def test_record_events_disabled():
     battle.MAX_TURNS = 2
     battle.start_battle()
     assert battle.events == []
+
+
+# ---- 1ターンずつの進行と、状態の複製 ----
+
+def random_policies(trainer):
+    trainer.switch_policy = random_switch_policy(0.15)
+    return trainer
+
+
+def make_random_battle(seed):
+    rng = random.Random(seed)
+    parties = []
+    for _ in range(2):
+        party = []
+        for _ in range(3):
+            party.append(Pokemon(rng.randrange(len(load_pokemon_data())), rng.randrange(4), rng=rng))
+        parties.append(party)
+    return Battle(random_policies(Trainer(parties[0])), random_policies(Trainer(parties[1])), rng=rng)
+
+
+# 1ターンずつ進めても、start_battleで一気に進めたのと同じ対戦になる
+@pytest.mark.parametrize("seed", range(10))
+def test_stepping_equals_start_battle(seed):
+    whole = make_random_battle(seed)
+    whole.start_battle()
+
+    stepped = make_random_battle(seed)
+    stepped.begin_battle()
+    for _ in range(whole.turn):
+        assert not stepped.is_battle_over()
+        is_over = stepped.play_turn()
+    assert is_over
+    assert event_tuples(stepped) == event_tuples(whole)[:-1]  # 最後の"battle_end"は run_to_end が記録する
+
+
+# 複製は、乱数を渡さなければ元と同じ展開になる。複製を最後まで進めても、元の対戦は変わらない
+@pytest.mark.parametrize("seed", range(40))
+def test_clone_replays_and_does_not_touch_original(seed):
+    battle = make_random_battle(seed)
+    battle.begin_battle()
+    endings = []
+    while True:
+        clone = battle.clone()
+        # ポリシーは引き継がない
+        for trainer in (clone.trainer1, clone.trainer2):
+            assert (trainer.switch_policy, trainer.move_policy, trainer.replacement_policy) == (None, None, None)
+            random_policies(trainer)
+        clone.run_to_end()
+        endings.append(event_tuples(clone))
+        if battle.play_turn():
+            break
+    battle.record_event("battle_end")
+    final = event_tuples(battle)[:-1]
+    for ending in endings:
+        assert ending[:-1] == final
+
+
+# 違う乱数を渡せば、同じ状態から違う展開になる
+def test_clone_with_other_rng_diverges():
+    battle = make_random_battle(1)
+    battle.begin_battle()
+    endings = set()
+    for seed in range(10):
+        clone = battle.clone(random.Random(seed))
+        clone.run_to_end()
+        endings.add(str(event_tuples(clone)))
+    assert len(endings) > 1 and battle.turn == 0
+
+
+# 中から参照している、書き換わり得るものを全部集める
+def collect_mutable(value, found):
+    if value is None or isinstance(value, (int, float, str)) or id(value) in found:
+        return found
+    if isinstance(value, tuple):
+        children = value
+    else:
+        found[id(value)] = value
+        if isinstance(value, dict):
+            children = value.values()
+        elif isinstance(value, (list, set)):
+            children = value
+        else:
+            children = vars(value).values() if hasattr(value, "__dict__") else ()
+    for child in children:
+        collect_mutable(child, found)
+    return found
+
+
+# 複製と元は、記録済みの出来事（書き換えない）以外に、共有しているものが無い
+@pytest.mark.parametrize("seed", range(10))
+def test_clone_shares_nothing(seed):
+    battle = make_random_battle(seed)
+    battle.begin_battle()
+    for _ in range(4):
+        if battle.play_turn():
+            break
+    clone = battle.clone()
+    assert event_tuples(clone) == event_tuples(battle)
+    for target in (battle, clone):
+        target.trainer1.switch_policy = target.trainer2.switch_policy = None
+        target.events = []
+    shared = collect_mutable(battle, {}).keys() & collect_mutable(clone, {}).keys()
+    assert not shared
+
+
+# 個体どうしの参照（締め付けている相手）・場の技への参照は、複製の中のものを指す
+def test_clone_keeps_references_inside():
+    battle = Battle(make("カビゴン", ["のしかかり"]), make("ハガネール", ["だましうち"]), rng=random.Random(0))
+    own = battle.pokemon1
+    own.current_status.bound_by = battle.pokemon2
+    own.current_status.choice_locked_move = own.moves[0]
+    clone = battle.clone()
+    assert clone.pokemon1.current_status.bound_by is clone.pokemon2
+    assert clone.pokemon1.current_status.choice_locked_move is clone.pokemon1.moves[0]
+    assert clone.pokemon1 is not own
+
+
+# 行動を選ぶポリシーの中で複製し、選んだ技でターンの残りだけを進められる（探索の使い方）
+def test_resolve_turn_from_policy():
+    predictions = []
+
+    def policy(battle, trainer, moves):
+        clone = battle.clone()
+        before = clone.turn
+        move = clone.pokemon1.moves[trainer.active.moves.index(moves[0])]
+        clone.resolve_turn(None, None, move, clone.select_move(clone.pokemon2))
+        assert clone.turn == before == battle.turn
+        predictions.append([pokemon.current_status.current_hp for pokemon in (clone.pokemon1, clone.pokemon2)])
+        return moves[0]
+
+    battle = Battle(Trainer([make("カビゴン", ["のしかかり", "ねむる"])], move_policy=policy),
+                    make("ハガネール", ["てっぺき", "のしかかり"]), rng=random.Random(3))
+    battle.begin_battle()
+    for _ in range(3):
+        battle.play_turn()
+        actual = [pokemon.current_status.current_hp for pokemon in (battle.pokemon1, battle.pokemon2)]
+        assert predictions[-1] == actual
+
+
+# 瀕死の交代先を選ぶポリシーの中で複製し、交代した後の続きを進められる
+def test_resolve_faints_from_policy():
+    seen = []
+
+    def policy(battle, trainer, candidates, reason):
+        for index in candidates:
+            clone = battle.clone()
+            clone.trainer1.replacement_policy = lambda *args, chosen=index: chosen if chosen in args[2] else args[2][0]
+            clone.resolve_faints()
+            seen.append((index, clone.trainer1.active_index))
+        return candidates[-1]
+
+    team = Trainer([make("カビゴン", ["のしかかり"]), make("ハピナス", ["のしかかり"]), make("ハガネール", ["のしかかり"])],
+                   replacement_policy=policy)
+    battle = Battle(team, make("カビゴン", ["のしかかり"]), rng=random.Random(0))
+    team.active.current_status.current_hp = 0
+    battle.resolve_faints()
+    assert seen == [(1, 1), (2, 2)]
+    assert team.active_index == 2
+
+
+# 乱数を省略しても複製できる。複製できないものが状態に紛れ込んだら、黙って共有せずにエラーになる
+def test_clone_without_rng_and_with_unsupported_value():
+    battle = Battle(make("カビゴン", ["のしかかり"]), make("ハガネール", ["のしかかり"]))
+    assert battle.clone().pokemon1.name == "カビゴン"
+    battle.pokemon1.current_status.extra = lambda: None
+    with pytest.raises(TypeError):
+        battle.clone()

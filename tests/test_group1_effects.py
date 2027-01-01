@@ -63,7 +63,7 @@ def test_move_data(name, move_type, category, power, hitrate, pp, contact):
 
 # 自分の場の罠と、自分にかかっているやどりぎのタネ・しめつけを取り除く（相手の場の罠はそのまま）
 def test_rapid_spin_clears_hazards_and_traps(monkeypatch):
-    monkeypatch.setattr("battlelogic.accuracy.random.randint", lambda a, b: 1)
+    monkeypatch.setattr(random.Random, "randint", lambda self, a, b: 1)
     spinner = make("フォレトス", ["こうそくスピン"])
     opponent = make("カビゴン", ["だましうち"])
     battle = Battle(spinner, opponent)
@@ -165,7 +165,7 @@ def test_safeguard_blocks_toxic_spikes_and_toxic_orb():
 
 # 第4世代では、せいでんき等の接触技を受けて発動する特性は防げない
 def test_safeguard_does_not_block_contact_abilities(monkeypatch):
-    monkeypatch.setattr("random.random", lambda: 0.0)
+    monkeypatch.setattr(random.Random, "random", lambda self: 0.0)
     attacker = make("カビゴン", ["だましうち"])
     static = make("ハガネール", ["だましうち"], ability="せいでんき")
     battle = Battle(attacker, static)
@@ -311,7 +311,7 @@ def test_magic_guard_prevents_leech_seed():
 # いのちのたま・反動技の反動を受けない（いのちのたまのダメージ1.3倍は残る）
 @pytest.mark.parametrize("move_name, item", [("だましうち", "いのちのたま"), ("すてみタックル", None)])
 def test_magic_guard_prevents_recoil(monkeypatch, move_name, item):
-    monkeypatch.setattr("battlelogic.accuracy.random.randint", lambda a, b: 1)
+    monkeypatch.setattr(random.Random, "randint", lambda self, a, b: 1)
     guard = make_magic_guard([move_name], item=item)
     defender = make("ハガネール", ["だましうち"])
     battle = Battle(guard, defender)
@@ -335,7 +335,7 @@ def test_magic_guard_does_not_prevent_struggle_recoil():
 
 # くろいヘドロのダメージ・ゆうばくのダメージを受けない
 def test_magic_guard_prevents_item_and_ability_damage(monkeypatch):
-    monkeypatch.setattr("battlelogic.accuracy.random.randint", lambda a, b: 1)
+    monkeypatch.setattr(random.Random, "randint", lambda self, a, b: 1)
     guard = make_magic_guard(["だましうち"], item="くろいヘドロ")
     aftermath = make("ハガネール", ["だましうち"], ability="ゆうばく")
     aftermath.current_status.current_hp = 1
@@ -350,7 +350,7 @@ def test_magic_guard_prevents_item_and_ability_damage(monkeypatch):
 
 # 第4世代では、まひで動けなくなることが無い（素早さは下がる）
 def test_magic_guard_prevents_full_paralysis(monkeypatch):
-    monkeypatch.setattr("battlelogic.battle.random.random", lambda: 0.0)
+    monkeypatch.setattr(random.Random, "random", lambda self: 0.0)
     guard = make_magic_guard()
     battle = Battle(guard, make("ハガネール", ["だましうち"]))
     speed = battle.get_effective_speed(guard)
@@ -362,7 +362,7 @@ def test_magic_guard_prevents_full_paralysis(monkeypatch):
 
 # こんらんの自傷は攻撃扱いなので受ける
 def test_magic_guard_takes_confusion_damage(monkeypatch):
-    monkeypatch.setattr("battlelogic.battle.random.random", lambda: 0.0)
+    monkeypatch.setattr(random.Random, "random", lambda self: 0.0)
     guard = make_magic_guard()
     battle = Battle(guard, make("ハガネール", ["だましうち"]))
     guard.current_status.confusion_turns_remaining = 3

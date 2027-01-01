@@ -4,6 +4,7 @@ from typing import List, Optional, Tuple
 from ability.abilityfactory import create_ability
 from ability.base_ability import NO_ABILITY, BaseAbility
 from battlelogic.accuracy import check_hit
+from battlelogic.cloning import clone_object
 from battlelogic.damage import calculate_confusion_damage, calculate_damage, roll_critical
 from battlelogic.events import BattleEvent
 from battlelogic.stat_stage import StatStages, accuracy_stage_multiplier, stage_multiplier
@@ -157,12 +158,12 @@ class Battle:
     # side1/side2はTrainerを渡す想定だが、単体のPokemonを渡した場合は
     # 手持ち1体だけのTrainerとして扱う（今までのBattle(pokemon1, pokemon2)呼び出しと互換）
     # rngは対戦中の乱数（random.Randomのインスタンス）。シードを固定したrandom.Randomを渡せば同じ対戦を再現できる。
-    # 省略するとrandomモジュールを使う
+    # 省略すると、毎回違う乱数を新しく作る
     # record_events=Falseなら、対戦の経過（self.events）を記録しない（大量に対戦を回すときの速度のため）
     def __init__(self, side1, side2, rng=None, record_events: bool = True):
         self.trainer1: Trainer = side1 if isinstance(side1, Trainer) else Trainer([side1])
         self.trainer2: Trainer = side2 if isinstance(side2, Trainer) else Trainer([side2])
-        self.rng = rng if rng is not None else random
+        self.rng = rng if rng is not None else random.Random()
 
         # 対戦の経過（BattleEventのリスト）と、今のターン数（対戦開始時の処理は0ターン目）
         self.record_events = record_events
@@ -206,8 +207,13 @@ class Battle:
     def pokemon2(self) -> Pokemon:
         return self.trainer2.active
 
-    #バトルスタート
+    # 対戦を、開始から決着（またはターン上限）まで行う
     def start_battle(self):
+        self.begin_battle()
+        self.run_to_end()
+
+    # 対戦開始時の処理。先発を出し、特性・持ち物を発動させる
+    def begin_battle(self):
         for trainer in (self.trainer1, self.trainer2):
             self.record_switch_in(trainer, "lead")
         # 対戦開始時に場に出ている両者の特性（いかく・すなおこし等）を発動させる
@@ -215,59 +221,10 @@ class Battle:
         self.activate_held_items_on_field()
         self.record_state_changes()
 
+    # 今の状態から、決着するか、あとMAX_TURNSターン経つまで進める（begin_battleの後、またはターンとターンの間で呼ぶ）
+    def run_to_end(self):
         for _ in range(self.MAX_TURNS):
-            self.turn += 1
-            self.record_event("turn_start")
-            # まもる・みきり・こらえる・ひるみの効果は使ったそのターン限りなので、新しいターンの頭でリセットする
-            # (後攻の技でひるんだ先攻側が、次のターンに行動不能にならないようにするため、ひるみもここで解除する)
-            for pokemon in (self.pokemon1, self.pokemon2):
-                pokemon.current_status.is_protected = False
-                pokemon.current_status.is_enduring = False
-                pokemon.current_status.is_flinched = False
-                pokemon.current_status.has_moved_this_turn = False
-                pokemon.current_status.selected_move_this_turn = None
-                pokemon.current_status.damaged_by_this_turn = None
-                pokemon.current_status.last_damage_taken_this_turn = 0
-                pokemon.current_status.last_damage_category_this_turn = None
-                pokemon.current_status.turns_on_field += 1
-
-            # 手動で交代するかどうかを先に決め、交代しない側だけが技を選ぶ
-            switch1 = self.choose_switch(self.trainer1)
-            switch2 = self.choose_switch(self.trainer2)
-            move1 = self.select_move(self.pokemon1) if switch1 is None else None #技のインスタンスが入っている
-            move2 = self.select_move(self.pokemon2) if switch2 is None else None #技のインスタンスが入っている
-            # ふいうちが「相手が攻撃技を選んだか」を見られるよう、選んだ技を記録しておく
-            self.pokemon1.current_status.selected_move_this_turn = move1
-            self.pokemon2.current_status.selected_move_this_turn = move2
-
-            if switch1 is not None or switch2 is not None:
-                # 片方だけが交代する場合の、技を出す側（両者が交代するなら誰も技を出さない）
-                mover = self.pokemon1 if move1 is not None else self.pokemon2
-                mover_move = move1 if move1 is not None else move2
-                # 交代は技より先に行う（おいうちは交代する相手に、交代の前に当たる）
-                if self.perform_manual_switches(switch1, switch2, move1, move2):
-                    break
-                # 技を出す側が、おいうちで既に行動した・ほえる等で入れ替わった場合は、もう行動しない
-                if (mover_move is not None and not mover.current_status.has_moved_this_turn
-                        and mover in (self.pokemon1, self.pokemon2)):
-                    if self.execute_move_action(mover, mover_move):
-                        break
-            else:
-                first_mover, second_mover = self.get_attacker_and_defender(move1, move2)  # 優先度→素早さで先行後攻を取得
-                first_move = move1 if first_mover is self.pokemon1 else move2
-                second_move = move2 if first_mover is self.pokemon1 else move1
-                second_trainer = self.trainer1 if second_mover is self.pokemon1 else self.trainer2
-
-                if self.execute_move_action(first_mover, first_move):
-                    break
-
-                # 後攻側が先攻の技（ほえる等）で別の個体に入れ替わっていたら、入れ替わった個体は今ターン行動しない
-                # (後攻側が瀕死になっていた場合は、execute_move_actionの中で行動せずに終わる)
-                if second_trainer.active is second_mover:
-                    if self.execute_move_action(second_mover, second_move):
-                        break
-
-            if self.process_end_of_turn():
+            if self.play_turn():
                 break
 
         winner = self.get_winning_trainer()
@@ -275,6 +232,91 @@ class Battle:
             "winner_side": None if winner is None else self.get_side(winner),
             "is_draw": self.trainer1.is_defeated() and self.trainer2.is_defeated(),
         })
+
+    # 1ターン進める。対戦が終わればTrueを返す
+    def play_turn(self) -> bool:
+        self.start_turn()
+        return self.resolve_turn(*self.choose_actions())
+
+    # ターンの頭の処理（行動を選ぶ前まで）
+    def start_turn(self):
+        self.turn += 1
+        self.record_event("turn_start")
+        # まもる・みきり・こらえる・ひるみの効果は使ったそのターン限りなので、新しいターンの頭でリセットする
+        # (後攻の技でひるんだ先攻側が、次のターンに行動不能にならないようにするため、ひるみもここで解除する)
+        for pokemon in (self.pokemon1, self.pokemon2):
+            pokemon.current_status.is_protected = False
+            pokemon.current_status.is_enduring = False
+            pokemon.current_status.is_flinched = False
+            pokemon.current_status.has_moved_this_turn = False
+            pokemon.current_status.selected_move_this_turn = None
+            pokemon.current_status.damaged_by_this_turn = None
+            pokemon.current_status.last_damage_taken_this_turn = 0
+            pokemon.current_status.last_damage_category_this_turn = None
+            pokemon.current_status.turns_on_field += 1
+
+    # 両者の行動を、Trainerのポリシーに聞いて決める。(交代先1, 交代先2, 技1, 技2)を返す。交代先と技は、どちらか一方がNone
+    def choose_actions(self):
+        # 手動で交代するかどうかを先に決め、交代しない側だけが技を選ぶ
+        switch1 = self.choose_switch(self.trainer1)
+        switch2 = self.choose_switch(self.trainer2)
+        move1 = self.select_move(self.pokemon1) if switch1 is None else None #技のインスタンスが入っている
+        move2 = self.select_move(self.pokemon2) if switch2 is None else None #技のインスタンスが入っている
+        return switch1, switch2, move1, move2
+
+    # 決まった行動でターンの残りを最後まで進める。対戦が終わればTrueを返す
+    # 引数はchoose_actionsの戻り値と同じ。技は、この対戦の場の個体が持っているインスタンス（select_moveの戻り値等）を渡す
+    # ポリシーの中で複製した対戦（clone）は、start_turnまで済んでいるので、ここから進められる
+    def resolve_turn(self, switch1, switch2, move1, move2) -> bool:
+        # ふいうちが「相手が攻撃技を選んだか」を見られるよう、選んだ技を記録しておく
+        self.pokemon1.current_status.selected_move_this_turn = move1
+        self.pokemon2.current_status.selected_move_this_turn = move2
+
+        if switch1 is not None or switch2 is not None:
+            # 片方だけが交代する場合の、技を出す側（両者が交代するなら誰も技を出さない）
+            mover = self.pokemon1 if move1 is not None else self.pokemon2
+            mover_move = move1 if move1 is not None else move2
+            # 交代は技より先に行う（おいうちは交代する相手に、交代の前に当たる）
+            if self.perform_manual_switches(switch1, switch2, move1, move2):
+                return True
+            # 技を出す側が、おいうちで既に行動した・ほえる等で入れ替わった場合は、もう行動しない
+            if (mover_move is not None and not mover.current_status.has_moved_this_turn
+                    and mover in (self.pokemon1, self.pokemon2)):
+                if self.execute_move_action(mover, mover_move):
+                    return True
+        else:
+            first_mover, second_mover = self.get_attacker_and_defender(move1, move2)  # 優先度→素早さで先行後攻を取得
+            first_move = move1 if first_mover is self.pokemon1 else move2
+            second_move = move2 if first_mover is self.pokemon1 else move1
+            second_trainer = self.trainer1 if second_mover is self.pokemon1 else self.trainer2
+
+            if self.execute_move_action(first_mover, first_move):
+                return True
+
+            # 後攻側が先攻の技（ほえる等）で別の個体に入れ替わっていたら、入れ替わった個体は今ターン行動しない
+            # (後攻側が瀕死になっていた場合は、execute_move_actionの中で行動せずに終わる)
+            if second_trainer.active is second_mover:
+                if self.execute_move_action(second_mover, second_move):
+                    return True
+
+        return self.process_end_of_turn()
+
+    # 今の状態の複製を作る。複製を進めても、元の対戦には影響しない（探索で先を試すため）
+    # - Trainerのポリシーは引き継がない（Agent・観測の記録まで複製しないため）。必要なら、作った後に設定する
+    # - rngを渡せば、複製はその乱数を使う。省略すると今の乱数の状態を写すので、同じ行動なら元と同じ展開になる
+    # - 複製してよいのは、ターンとターンの間・行動を選ぶとき（続きはresolve_turn）・瀕死の交代先を選ぶとき
+    #   （続きはresolve_faints）。とんぼがえり・バトンタッチの交代先を選ぶときは技の途中なので、続きを進める口が無い
+    def clone(self, rng: Optional[random.Random] = None) -> "Battle":
+        if rng is None:
+            rng = random.Random()
+            rng.setstate(self.rng.getstate())
+        # 差し替えるものを先に「複製済み」として登録しておく
+        memo = {id(self.rng): rng, id(self.events): list(self.events)}
+        for trainer in (self.trainer1, self.trainer2):
+            for policy in (trainer.switch_policy, trainer.move_policy, trainer.replacement_policy):
+                if policy is not None:
+                    memo[id(policy)] = None
+        return clone_object(self, memo)
 
     # ターン終了時の処理。対戦が終われば（全滅した側がいれば）Trueを返す
     # 決着を調べるタイミングは、プラチナの解析（pret/pokeplatinum の battle_controller_player.c）に合わせている
