@@ -259,6 +259,14 @@ class AgentSide:
         return index
 
 
+# 原作の相手トレーナーの思考で戦う側を作る（交代は trainer_ai、技は trainer_ai_moves）
+def make_original_trainer(team: Sequence[FactoryPokemon], context: FactoryContext) -> Trainer:
+    flags = rules.trainer_ai_flags(context.round_number, context.is_nejiki)
+    return Trainer([spec.build() for spec in team], switch_policy=trainer_ai.choose_switch,
+                   move_policy=trainer_ai_moves.make_move_policy(flags),
+                   replacement_policy=trainer_ai.choose_replacement)
+
+
 @dataclass
 class FactoryBattleResult:
     won: bool
@@ -280,10 +288,7 @@ def run_factory_battle(player_team: Sequence[FactoryPokemon], player_agent,
     player = player_side.make_trainer()
     opponent_side = None
     if opponent_agent is None:
-        flags = rules.trainer_ai_flags(context.round_number, context.is_nejiki)
-        opponent = Trainer([spec.build() for spec in opponent_team], switch_policy=trainer_ai.choose_switch,
-                           move_policy=trainer_ai_moves.make_move_policy(flags),
-                           replacement_policy=trainer_ai.choose_replacement)
+        opponent = make_original_trainer(opponent_team, context)
     else:
         opponent_side = AgentSide(opponent_agent, 2, opponent_team, context, None)
         opponent = opponent_side.make_trainer()

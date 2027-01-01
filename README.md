@@ -362,6 +362,7 @@ python -m pytest -q
 - **貪欲法のAgent**（`agents/greedy_agent.py`。名前は`greedy`）: 観測から見積もった、1ターンあたりのダメージがいちばん大きい技を選ぶ。倒れた後の交代先も同じ見積もりで選び、レンタル・並び順・交換はランダム。平均連勝数は約6（`random-noswitch`は約1）。考え方・仮定・結果・限界は`docs/ai-greedy.md`
 - **相手のセット推測**（`agents/set_inference.py`）: 種族・周・ヒント・見えた技や持ち物から、相手がどのセットかの確率を出す。使うAgentは`greedy-infer`（`agents/inferring_agent.py`）。推測はよく当たるが、貪欲法のままでは勝率にほとんど効かない（本当のセットを教えても±1ポイント程度）。考え方・結果・限界は`docs/ai-set-inference.md`
   - 見積もり（`agents/assumed_battle.py`）は、相手の見えない部分を仮定で埋めた「仮の対戦」を観測から組み立て、対戦エンジンの計算を使う
+- **今の勝率の見積もり**（`agents/win_rate.py`）: 推測した相手のセットから今の状態の仮の対戦を組み立て、決着まで100回進めて、勝った割合を出す。`play --advisor`で、行動を選ぶたびに誤差の範囲と一緒に出る（1回の判断に約0.5秒）。実際に勝った割合とよく合う。考え方・結果・限界は`docs/ai-win-rate.md`
 - **評価**（`experiments/evaluate.py`）: `cd src; python -m experiments.evaluate --agent random --challenges 1000 --seed 0`で、平均連勝数・周ごとのクリア率・ネジキ戦の勝率と、シード・回数・コミットを出す。ファクトリー側とAgent側には別々の乱数を渡し、ファクトリー側はシードと挑戦の番号だけで決まる
   - `--max-battles`で打ち切った周は、クリア率に数えない。打ち切りより前に負けた挑戦は数えるので、周のクリア率を比べるときは7の倍数で打ち切る
   - Agentは`agents/registry.py`に名前で登録し、評価・CLIの両方から同じ名前で選ぶ。見える出来事を観測に足したため、変更前より1割強遅くなった（成績は同じ）

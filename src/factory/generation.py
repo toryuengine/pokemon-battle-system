@@ -79,7 +79,7 @@ def round_pool(round_number: int) -> List[Tuple[int, int]]:
 
 
 # poolから、種族も持ち物もused_species・used_itemsと重ならないセットを1つ選ぶ（種族クローズ・アイテムクローズ）
-def _pick_set(pool: Sequence[Tuple[int, int]], used_species: set, used_items: set,
+def pick_set(pool: Sequence[Tuple[int, int]], used_species: set, used_items: set,
               rng: random.Random) -> Tuple[int, int]:
     entries = load_pokemon_data()
     candidates = [(pokemon_id, indivisual_id) for pokemon_id, indivisual_id in pool
@@ -98,7 +98,7 @@ def _pick_team(slots: Iterable[Tuple[object, Sequence[Tuple[int, int]], int]], r
     used_items = {item for item in excluded_items if item is not None}
     team = []
     for source_round, pool, iv in slots:
-        pokemon_id, indivisual_id = _pick_set(pool, used_species, used_items, rng)
+        pokemon_id, indivisual_id = pick_set(pool, used_species, used_items, rng)
         pokemon = make_factory_pokemon(pokemon_id, indivisual_id, iv, rng, source_round=source_round)
         team.append(pokemon)
         used_species.add(pokemon_id)

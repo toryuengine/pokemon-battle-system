@@ -2,13 +2,16 @@
 
 考え方・数式・前提・限界は docs/ai-set-inference.md。使うのは観測だけ。
 """
+import dataclasses
 import itertools
+import random
 from collections import Counter
 from dataclasses import dataclass
 from typing import Collection, Dict, List, Optional, Sequence, Tuple, Union
 
 from factory import rules
-from factory.generation import round_pool
+from factory.generation import FactoryPokemon, make_factory_pokemon, pick_set, round_pool
+from factory.hint import most_common_type
 from factory.observation import FactoryContext, TurnObservation
 from readpokemondata import load_nejiki_pool, load_pokemon_data
 
@@ -84,21 +87,22 @@ def _infer_without_source(evidence: Dict[int, _Evidence], iv: int) -> Dict[int, 
     return result
 
 
-# 相手の手持ちの位置 → 仮説の一覧（確率の高い順。合計は1）
-#   P(出どころ, 3体のセット | 見えた情報) ∝ P(出どころ) × Π(1 ÷ 出どころのセットの数) × [矛盾しなければ1、するなら0]
-# excluded_itemsは、相手が持っていないと分かっている持ち物（自分の3体の分は、渡さなくても除く）
-def infer_opponent_sets(observation: TurnObservation,
-                        excluded_items: Collection[int] = ()) -> Dict[int, List[SetHypothesis]]:
-    evidence = _collect_evidence(observation)
-    default_iv = rules.iv_for_round(observation.context.round_number)
-    # ヒントが無いのは、相手トレーナーの側から、プレイヤーのレンタルを見ているとき
-    if observation.hint is None:
-        return _infer_without_source(evidence, default_iv)
+# 自分の3体の持ち物と、excluded_items。相手はこれを持っていない
+def _unavailable_items(observation: TurnObservation, excluded_items: Collection[int]) -> set:
+    items = set(excluded_items) | {view.pokemon.item_id for view in observation.own_team}
+    items.discard(None)
+    return items
 
-    unavailable_items = set(excluded_items) | {view.pokemon.item_id for view in observation.own_team}
-    unavailable_items.discard(None)
+
+# 分かっている個体全員のセットの組み合わせを、あり得るもの全部、(重み, 出どころ, {手持ちの位置: セット})で返す
+#   P(出どころ, 3体のセット | 見えた情報) ∝ P(出どころ) × Π(1 ÷ 出どころのセットの数) × [矛盾しなければ1、するなら0]
+def _joint_hypotheses(observation: TurnObservation, evidence: Dict[int, _Evidence],
+                      unavailable_items: set) -> List[Tuple[float, Source, Dict[int, int]]]:
+    # ヒントが無いのは、相手トレーナーの側から、プレイヤーのレンタルを見ているとき。出どころが分からない
+    if observation.hint is None:
+        return []
     entries = load_pokemon_data()
-    weights: Dict[int, Counter] = {party_index: Counter() for party_index in evidence}
+    joints = []
     for source, prior in source_prior(observation.context).items():
         pool = _pool_of(source)
         pool_size = sum(entries[pokemon_id]["indivisual"][index]["item"] not in unavailable_items
@@ -114,19 +118,90 @@ def infer_opponent_sets(observation: TurnObservation,
         for combination in itertools.product(*candidates):
             items = [entries[known.pokemon_id]["indivisual"][index]["item"]
                      for known, index in zip(evidence.values(), combination)]
-            if len(set(items)) < len(items):
-                continue
-            for party_index, index in zip(evidence, combination):
-                weights[party_index][(index, _iv_of(source))] += weight
+            if len(set(items)) == len(items):
+                joints.append((weight, source, dict(zip(evidence, combination))))
+    return joints
 
-    total = sum(next(iter(weights.values())).values()) if weights else 0.0
-    if total == 0:
-        return _infer_without_source(evidence, default_iv)
+
+# 相手の手持ちの位置 → 仮説の一覧（確率の高い順。合計は1）
+# excluded_itemsは、相手が持っていないと分かっている持ち物（自分の3体の分は、渡さなくても除く）
+def infer_opponent_sets(observation: TurnObservation,
+                        excluded_items: Collection[int] = ()) -> Dict[int, List[SetHypothesis]]:
+    evidence = _collect_evidence(observation)
+    joints = _joint_hypotheses(observation, evidence, _unavailable_items(observation, excluded_items))
+    if not joints:
+        return _infer_without_source(evidence, rules.iv_for_round(observation.context.round_number))
+    weights: Dict[int, Counter] = {party_index: Counter() for party_index in evidence}
+    for weight, source, assignment in joints:
+        for party_index, index in assignment.items():
+            weights[party_index][(index, _iv_of(source))] += weight
+    total = sum(weight for weight, _, _ in joints)
     result = {}
     for party_index, counter in weights.items():
         result[party_index] = [SetHypothesis(index, iv, weight / total)
                                for (index, iv), weight in counter.most_common()]
     return result
+
+
+# 相手の3体を、見えた情報から考えられる確率どおりに、くじで作る（仮の対戦を組み立てるため）
+class OpponentSampler:
+    # 「最も多いタイプ」のヒントに合うまで引き直す回数の上限
+    MAX_TRIES = 200
+
+    def __init__(self, observation: TurnObservation, excluded_items: Collection[int] = ()):
+        self._observation = observation
+        self._evidence = _collect_evidence(observation)
+        self._items = _unavailable_items(observation, excluded_items)
+        self._joints = _joint_hypotheses(observation, self._evidence, self._items)
+        self._weights = [weight for weight, _, _ in self._joints]
+        self._abilities = {view.party_index: view.revealed_ability_id for view in observation.opponent_seen}
+
+    # 分かっている個体のセットを決めてから、残りを同じ出どころから、種族・持ち物が重ならないように選ぶ
+    # （本当の相手を作る手順と同じ。factory.generation）
+    def _draw(self, rng: random.Random) -> List[FactoryPokemon]:
+        round_number = self._observation.context.round_number
+        if self._joints:
+            _, source, assignment = rng.choices(self._joints, self._weights)[0]
+            pool, iv = _pool_of(source), _iv_of(source)
+        else:
+            pool, iv = round_pool(round_number), rules.iv_for_round(round_number)
+            assignment = {}
+            for party_index, hypotheses in _infer_without_source(self._evidence, iv).items():
+                assignment[party_index] = rng.choice(hypotheses).indivisual_id
+        entries = load_pokemon_data()
+        species = {view.pokemon.pokemon_id for view in self._observation.own_team}
+        items = set(self._items)
+        for party_index, index in assignment.items():
+            pokemon_id = self._evidence[party_index].pokemon_id
+            species.add(pokemon_id)
+            items.add(entries[pokemon_id]["indivisual"][index]["item"])
+        items.discard(None)
+        team = []
+        for party_index in range(self._observation.opponent_team_size):
+            if party_index in assignment:
+                pokemon_id, index = self._evidence[party_index].pokemon_id, assignment[party_index]
+            else:
+                pokemon_id, index = pick_set(pool, species, items, rng)
+                species.add(pokemon_id)
+                items.add(entries[pokemon_id]["indivisual"][index]["item"])
+                items.discard(None)
+            pokemon = make_factory_pokemon(pokemon_id, index, iv, rng)
+            if self._abilities.get(party_index) is not None:
+                pokemon = dataclasses.replace(pokemon, ability_id=self._abilities[party_index])
+            team.append(pokemon)
+        return team
+
+    def sample(self, rng: random.Random) -> List[FactoryPokemon]:
+        hint = self._observation.hint
+        team = self._draw(rng)
+        if hint is None or hint.kind != rules.HINT_MOST_COMMON_TYPE:
+            return team
+        # 「最も多いタイプ」のヒントに合わない3体は、あり得ないので引き直す
+        for _ in range(self.MAX_TRIES):
+            if most_common_type(team) == hint.type_id:
+                break
+            team = self._draw(rng)
+        return team
 
 
 # 仮説の一覧を、持ち物ごとの確率にまとめる（確率の高い順）
