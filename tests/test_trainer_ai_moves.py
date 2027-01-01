@@ -346,8 +346,8 @@ def test_estimate_damage():
 
 
 # 見積もりは、急所無し・乱数最大の本当のダメージと同じになる（いのちのたま等の無いとき）
-# 片方のタイプにだけ2倍・もう片方に半減の相手は、切り捨ての順番が対戦エンジンと違い1ずれることがあるので使わない
-@pytest.mark.parametrize("player", ["カビゴン", "ギャラドス", "ドサイドン"])
+# カイリュー・リザードンは、片方のタイプに2倍・もう片方に半減になり、倍率を掛ける順番で結果が変わる
+@pytest.mark.parametrize("player", ["カビゴン", "ギャラドス", "ドサイドン", "カイリュー", "リザードン"])
 def test_estimate_matches_real_damage(player):
     battle = make_battle("のしかかり", "10まんボルト", "れいとうビーム", "かわらわり", player=player, ai="ライチュウ")
     me, foe = battle.pokemon2, battle.pokemon1
