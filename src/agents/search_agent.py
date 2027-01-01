@@ -46,7 +46,7 @@ class FirstActionAgent(GreedyAgent):
 
 class SearchAgent(TeamEvaluatingAgent):
     # action_battlesは、1回の行動を選ぶのに試す仮の対戦の合計
-    def __init__(self, rng: random.Random, action_battles: int = 80, **team_options):
+    def __init__(self, rng: random.Random, action_battles: int = 120, **team_options):
         super().__init__(rng, **team_options)
         self.action_battles = action_battles
         self._action_reasons: List[str] = []
@@ -89,6 +89,8 @@ class SearchAgent(TeamEvaluatingAgent):
     def _reason_text(observation: TurnObservation, action: TurnAction, result: CandidateResult) -> str:
         if action.kind == ACTION_SWITCH:
             name = f"{observation.own_team[action.index].pokemon.name}に交代"
+        elif action.index is None:
+            name = "わるあがき"
         else:
             name = load_move_data()[str(observation.own_active.moves[action.index].move_id)]["name"]
         return f"{name}: 仮の対戦での勝率 約{result.rate:.0%}（{result.battles}戦）"

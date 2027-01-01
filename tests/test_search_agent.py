@@ -58,6 +58,18 @@ def test_reasons():
     assert len(lines) == 3 and agent.has_reason("action")
 
 
+# 技を出せず、わるあがきか交代しか選べないときも、試して選び、根拠を出せる
+def test_struggle():
+    observation = observe(["カビゴン", "ガブリアス"], "ゲンガー", ["のしかかり"])
+    active = observation.own_team[0]
+    empty = dataclasses.replace(active, moves=(dataclasses.replace(active.moves[0], current_pp=0),))
+    observation = with_switches(dataclasses.replace(observation, own_team=(empty,) + observation.own_team[1:],
+                                                    legal_actions=(TurnAction.move(None),)))
+    agent = search_agent()
+    assert agent.choose_action(observation) in observation.legal_actions
+    assert sorted(line.split(":")[0] for line in agent.explain_action()) == ["わるあがき", "ガブリアスに交代"]
+
+
 # 仮の対戦は、最初だけ決められた行動をして、その後は貪欲法に任せる。選べない行動なら、最初から貪欲法
 def test_first_action_agent():
     observation = observe(["カビゴン"], "ギャラドス", ["のしかかり", "10まんボルト"])
