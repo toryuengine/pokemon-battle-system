@@ -1,0 +1,114 @@
+"""対戦中の探索（src/agents/search_agent.py）のテスト。"""
+import dataclasses
+import random
+
+import pytest
+
+from agents.registry import make_agent
+from agents.search_agent import FirstActionAgent, SearchAgent
+from battlelogic.battle import Battle
+from experiments.compare import make_context, make_teams
+from factory.battle_runner import run_factory_battle
+from factory.hint import make_hint
+from factory.observation import TurnAction
+from test_greedy_agent import observe
+
+
+def search_agent(seed=0, battles=60):
+    return SearchAgent(random.Random(seed), action_battles=battles, rental_battles=20, order_battles=3,
+                       trade_battles=10)
+
+
+def with_switches(observation):
+    switches = []
+    for view in observation.own_team:
+        if not view.is_active and view.current_hp > 0:
+            switches.append(TurnAction.switch(view.party_index))
+    return dataclasses.replace(observation, legal_actions=observation.legal_actions + tuple(switches))
+
+
+# ---- 行動の選び方 ----
+
+# 最後の1体で、相手の最後の1体をどちらの技でも倒せるとき、自分も倒れる技（引き分け＝負け）を避ける
+# 貪欲法は、ダメージの見積もりが同じなので、技の並びが前のだいばくはつを選ぶ
+def test_avoids_losing_explosion():
+    observation = observe(["カビゴン"], "ハピナス", ["だいばくはつ", "のしかかり"])
+    weak = dataclasses.replace(observation.opponent_seen[0], hp_ratio=1 / 48)
+    observation = dataclasses.replace(observation, opponent_seen=(weak,))
+    assert make_agent("greedy", random.Random(0)).choose_action(observation) == TurnAction.move(0)
+    assert search_agent().choose_action(observation) == TurnAction.move(1)
+
+
+# 選べる行動が1つなら、試さずにそれを選ぶ。根拠は出さない
+def test_single_action(monkeypatch):
+    monkeypatch.setattr(SearchAgent, "_search", lambda *args: pytest.fail("試す必要は無い"))
+    observation = observe(["カビゴン"], "ギャラドス", ["のしかかり"])
+    agent = search_agent()
+    assert agent.choose_action(observation) == TurnAction.move(0)
+
+
+# 根拠は、勝率の高い順に、選べる行動の全部について出る。先頭が選んだ行動になる
+def test_reasons():
+    observation = with_switches(observe(["カビゴン", "ガブリアス"], "ゲンガー", ["のしかかり", "かみくだく"]))
+    agent = search_agent()
+    action = agent.choose_action(observation)
+    lines = agent.explain_action()
+    names = {TurnAction.move(0): "のしかかり", TurnAction.move(1): "かみくだく", TurnAction.switch(1): "ガブリアスに交代"}
+    assert lines[0].startswith(names[action] + ": 仮の対戦での勝率")
+    assert len(lines) == 3 and agent.has_reason("action")
+
+
+# 仮の対戦は、最初だけ決められた行動をして、その後は貪欲法に任せる。選べない行動なら、最初から貪欲法
+def test_first_action_agent():
+    observation = observe(["カビゴン"], "ギャラドス", ["のしかかり", "10まんボルト"])
+    agent = FirstActionAgent(random.Random(0), TurnAction.move(0))
+    assert [agent.choose_action(observation).index for _ in range(2)] == [0, 1]
+    assert FirstActionAgent(random.Random(0), TurnAction.switch(2)).choose_action(observation).index == 1
+
+
+# ---- 対戦全体 ----
+
+# 本物の対戦・相手の本当のセットには触れず、観測と推測だけで仮の対戦を作る。倒れた後の交代先も試して選ぶ
+# 同じ乱数なら同じ対戦になる
+@pytest.mark.parametrize("round_number", [1, 5])
+def test_plays_battles(monkeypatch, round_number):
+    resolved = []
+    original = Battle.resolve_faints
+
+    def watch(battle):
+        if battle.trainer1.replacement_policy is not None and \
+                isinstance(battle.trainer1.replacement_policy.__self__.agent, FirstActionAgent):
+            resolved.append(battle)
+        return original(battle)
+
+    monkeypatch.setattr(Battle, "resolve_faints", watch)
+    context = make_context(round_number)
+
+    def play(seed):
+        own, opponent = make_teams(round_number, random.Random(seed))
+        result = run_factory_battle(own, search_agent(seed, battles=12), opponent, context,
+                                    make_hint(round_number, opponent), random.Random(seed))
+        return result.won, result.turns, [(event.kind, event.turn) for event in result.battle.events]
+
+    assert [play(seed) for seed in range(4)] == [play(seed) for seed in range(4)]
+    assert resolved
+
+
+# 仮の対戦で、決めた行動を選べないことは、ほとんど無い（観測から対戦を正しく組み立てられている）
+def test_first_actions_are_legal(monkeypatch):
+    counts = {True: 0, False: 0}
+    original = FirstActionAgent._take_first_action
+
+    def watch(agent, observation):
+        had_action = agent._first_action is not None
+        action = original(agent, observation)
+        if had_action:
+            counts[action is not None] += 1
+        return action
+
+    monkeypatch.setattr(FirstActionAgent, "_take_first_action", watch)
+    for seed in range(12):
+        own, opponent = make_teams(5, random.Random(seed))
+        run_factory_battle(own, search_agent(seed, battles=6), opponent, make_context(5), make_hint(5, opponent),
+                           random.Random(seed))
+    assert counts[True] > 300 and counts[False] <= counts[True] * 0.01
