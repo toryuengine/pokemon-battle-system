@@ -201,8 +201,10 @@ def fit(arguments):
     rounded = {}
     for decision, values in weights.items():
         rounded[decision] = {name: round(values[name], 4) for name in sorted(values)}
+    # 書き込むファイル自体の変更で"-dirty"が付かないよう、開く前に調べる
+    commit = current_commit()
     with open(arguments.out, "w", encoding="utf-8") as file:
-        json.dump({"info": {"commit": current_commit(), "temperature": arguments.temperature, "steps": arguments.steps,
+        json.dump({"info": {"commit": commit, "temperature": arguments.temperature, "steps": arguments.steps,
                             "examples": counts}, "weights": rounded}, file, ensure_ascii=False, indent=2)
         file.write("\n")
 
