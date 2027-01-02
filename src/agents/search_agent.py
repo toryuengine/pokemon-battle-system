@@ -9,7 +9,6 @@ from typing import Callable, List, Optional, Sequence, Tuple
 
 from agents.base import DECISION_ACTION, DECISION_REPLACEMENT
 from agents.greedy_agent import GreedyAgent
-from agents.imitation_agent import ImitationAgent
 from agents.set_inference import OpponentSampler
 from agents.team_agent import TeamEvaluatingAgent
 from agents.team_evaluation import CandidateResult, race_candidates
@@ -19,40 +18,36 @@ from factory.observation import ACTION_SWITCH, OWNER_OPPONENT, TurnAction, TurnO
 from readpokemondata import load_move_data
 
 
-# 仮の対戦で、最初の1手の後をどう進めるか
-ROLLOUT_GREEDY = "greedy"
-ROLLOUT_IMITATION = "imitation"
-
-
-# 仮の対戦の自分の側。最初の1回だけ決められた行動をし、その後はpolicyに任せる（省略すると貪欲法）
-class FirstActionAgent:
-    def __init__(self, rng: random.Random, first_action: TurnAction, policy: Optional[GreedyAgent] = None):
-        self._policy = policy if policy is not None else GreedyAgent(rng)
+# 最初の1回だけ決められた行動をし、その後は貪欲法で選ぶ（仮の対戦の自分の側）
+class FirstActionAgent(GreedyAgent):
+    def __init__(self, rng: random.Random, first_action: TurnAction):
+        super().__init__(rng)
         self._first_action: Optional[TurnAction] = first_action
 
     def _take_first_action(self, observation: TurnObservation) -> Optional[TurnAction]:
         action, self._first_action = self._first_action, None
-        # 観測に写しきれない状態のせいで、仮の対戦では選べないことがある。そのときはpolicyに任せる
-        if action not in observation.legal_actions:
-            return None
-        self._policy.remember_events(observation)
-        return action
+        # 観測に写しきれない状態のせいで、仮の対戦では選べないことがある。そのときは貪欲法に任せる
+        return action if action in observation.legal_actions else None
 
     def choose_action(self, observation: TurnObservation) -> TurnAction:
         first = self._take_first_action(observation)
-        return first if first is not None else self._policy.choose_action(observation)
+        if first is None:
+            return super().choose_action(observation)
+        self._remember_events(observation)
+        return first
 
     def choose_replacement(self, observation: TurnObservation, reason: str) -> int:
         first = self._take_first_action(observation)
-        return first.index if first is not None else self._policy.choose_replacement(observation, reason)
+        if first is None:
+            return super().choose_replacement(observation, reason)
+        self._remember_events(observation)
+        return first.index
 
 
 class SearchAgent(TeamEvaluatingAgent):
     # action_battlesは、1回の行動を選ぶのに試す仮の対戦の合計
-    # rolloutは、最初の1手の後の進め方（ROLLOUT_GREEDY・ROLLOUT_IMITATION）
-    def __init__(self, rng: random.Random, action_battles: int = 120, rollout: str = ROLLOUT_GREEDY, **team_options):
+    def __init__(self, rng: random.Random, action_battles: int = 120, **team_options):
         super().__init__(rng, **team_options)
-        self.rollout = rollout
         self.action_battles = action_battles
         self._action_reasons: List[str] = []
         self._is_searched = False
@@ -66,14 +61,6 @@ class SearchAgent(TeamEvaluatingAgent):
 
     def explain_action(self) -> List[str]:
         return list(self._action_reasons) if self._is_searched else super().explain_action()
-
-    # 最初の1手の後を任せる Agent。模倣学習の重みを使うときは、速さのため、相手のセットは確率のいちばん高い1つだけを考える
-    def _make_rollout_policy(self, rng: random.Random) -> GreedyAgent:
-        if self.rollout == ROLLOUT_GREEDY:
-            return GreedyAgent(rng)
-        policy = ImitationAgent(rng, max_hypotheses=1)
-        policy.see_memory(self._memory)
-        return policy
 
     # count個の行動を試し、勝率の高い順に並べる（模倣学習の手本を集めるときは、試し方を変える）
     def _compare(self, count: int, play: Callable[[int, int], bool]) -> List[CandidateResult]:
@@ -92,7 +79,7 @@ class SearchAgent(TeamEvaluatingAgent):
             opponent_team, seed = conditions[k]
             rng = random.Random(seed)
             battle = build_current_battle(observation, opponent_team, self._memory, rng,
-                                          FirstActionAgent(rng, actions[index], self._make_rollout_policy(rng)))
+                                          FirstActionAgent(rng, actions[index]))
             if not advance(battle):
                 battle.run_to_end()
             return battle.get_winning_trainer(draw_winner=battle.trainer2) is battle.trainer1

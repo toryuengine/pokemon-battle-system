@@ -5,8 +5,7 @@ import random
 import pytest
 
 from agents.registry import make_agent
-from agents.imitation_agent import ImitationAgent
-from agents.search_agent import ROLLOUT_IMITATION, FirstActionAgent, SearchAgent
+from agents.search_agent import FirstActionAgent, SearchAgent
 from battlelogic.battle import Battle
 from experiments.compare import make_context, make_teams
 from factory.battle_runner import run_factory_battle
@@ -155,23 +154,3 @@ def test_first_actions_are_legal(monkeypatch):
         run_factory_battle(own, search_agent(seed, battles=6), opponent, make_context(5), make_hint(5, opponent),
                            random.Random(seed))
     assert counts[True] > 300 and counts[False] <= counts[True] * 0.01
-
-
-# 最初の1手の後を、模倣学習の重みで進めることもできる。相手について覚えていることは写して使い、元は書き換えない
-def test_imitation_rollout(monkeypatch):
-    used = []
-    original = ImitationAgent.choose_action
-
-    def watch(agent, observation):
-        used.append(agent)
-        return original(agent, observation)
-
-    monkeypatch.setattr(ImitationAgent, "choose_action", watch)
-    observation = with_switches(observe(["カビゴン", "ガブリアス"], "ゲンガー", ["のしかかり", "かみくだく"]))
-    agent = SearchAgent(random.Random(0), action_battles=12, rollout=ROLLOUT_IMITATION)
-    agent._memory.excluded_items = [1]
-    assert agent.choose_action(observation) in observation.legal_actions
-    assert used and all(policy._memory.excluded_items == [1] for policy in used)
-    # 自分の登場は、仮の対戦の経過にだけ出てくる
-    assert "own" not in agent._memory.switched_in_turns
-    assert all("own" in policy._memory.switched_in_turns for policy in used)

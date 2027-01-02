@@ -27,8 +27,8 @@ class InferringGreedyAgent(GreedyAgent):
         self._memory.start_battle()
         return super().choose_order(observation)
 
-    def remember_events(self, observation: TurnObservation):
-        super().remember_events(observation)
+    def _remember_events(self, observation: TurnObservation):
+        super()._remember_events(observation)
         self._memory.see_events(observation.new_events)
 
     def choose_rentals(self, observation: RentalObservation) -> Sequence[int]:

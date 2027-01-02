@@ -116,13 +116,10 @@ class SituationReader:
     """1回の判断の観測から、自分の各個体の見積もりを作り、行動ごとの特徴を出す。"""
 
     # used_move_idsは、場の個体が出てから使った技
-    # max_hypothesesは、使う相手のセットの仮説の数。少ないほど速い
-    def __init__(self, observation: TurnObservation, memory: OpponentMemory, used_move_ids=(),
-                 max_hypotheses: int = MAX_HYPOTHESES):
+    def __init__(self, observation: TurnObservation, memory: OpponentMemory, used_move_ids=()):
         self.observation = observation
         self._memory = memory
         self._used_move_ids = used_move_ids
-        self._max_hypotheses = max_hypotheses
         self._turns_on_field = observation.turn - memory.switched_in_turns.get(OWNER_OWN, 0)
         self._candidates = self._opponent_candidates()
         self.match_ups: Dict[int, MatchUp] = {}
@@ -136,7 +133,7 @@ class SituationReader:
         if view is None or view.is_fainted:
             return []
         hypotheses = infer_opponent_sets(self.observation, self._memory.excluded_items)[view.party_index]
-        hypotheses = hypotheses[:self._max_hypotheses]
+        hypotheses = hypotheses[:MAX_HYPOTHESES]
         total = sum(hypothesis.probability for hypothesis in hypotheses)
         sets = load_pokemon_data()[view.pokemon_id]["indivisual"]
         ability_id = opponent_ability_candidates(view)[0]

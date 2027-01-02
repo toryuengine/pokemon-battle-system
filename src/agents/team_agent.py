@@ -90,8 +90,8 @@ class TeamEvaluatingAgent(GreedyAgent):
 
     # ---- 対戦中に見えたこと（交換でもらう個体のセットの推測に使う） ----
 
-    def remember_events(self, observation: TurnObservation):
-        super().remember_events(observation)
+    def _remember_events(self, observation: TurnObservation):
+        super()._remember_events(observation)
         self._memory.see_events(observation.new_events)
         self._last_turn = observation
 

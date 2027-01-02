@@ -24,8 +24,8 @@ class WatchingAgent(GreedyAgent):
         self.memory = OpponentMemory()
         self.check = check
 
-    def remember_events(self, observation):
-        super().remember_events(observation)
+    def _remember_events(self, observation):
+        super()._remember_events(observation)
         self.memory.see_events(observation.new_events)
 
     def choose_action(self, observation):
