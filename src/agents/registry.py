@@ -8,6 +8,7 @@ from typing import Callable, Dict
 
 from agents.base import FactoryAgent
 from agents.greedy_agent import GreedyAgent
+from agents.imitation_agent import ImitationAgent
 from agents.inferring_agent import InferringGreedyAgent
 from agents.random_agent import RandomAgent
 from agents.search_agent import SearchAgent
@@ -21,6 +22,7 @@ AGENTS: Dict[str, Callable[[random.Random], FactoryAgent]] = {
     "greedy-infer": lambda rng: InferringGreedyAgent(rng),
     "greedy-team": lambda rng: TeamEvaluatingAgent(rng),
     "search": lambda rng: SearchAgent(rng),
+    "imitation": lambda rng: ImitationAgent(rng),
 }
 
 

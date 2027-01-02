@@ -21,5 +21,8 @@ Thumbs.db
 # 遊んでいる挑戦を中断したときのセーブ
 save/
 
+# 模倣学習の手本（experiments/train_imitation.py の collect で作り直せる）
+training/
+
 # プレイの記録（人間の判断のログ）
 records/

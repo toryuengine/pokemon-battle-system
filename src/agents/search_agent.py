@@ -5,7 +5,7 @@
 考え方・結果・限界は docs/ai-search.md。
 """
 import random
-from typing import Callable, List, Optional, Sequence
+from typing import Callable, List, Optional, Sequence, Tuple
 
 from agents.base import DECISION_ACTION, DECISION_REPLACEMENT
 from agents.greedy_agent import GreedyAgent
@@ -51,6 +51,8 @@ class SearchAgent(TeamEvaluatingAgent):
         self.action_battles = action_battles
         self._action_reasons: List[str] = []
         self._is_searched = False
+        # 直前の探索で試した行動と、その結果（勝率の高い順）。模倣学習の手本にする
+        self.last_search: List[Tuple[TurnAction, CandidateResult]] = []
 
     def has_reason(self, decision: str) -> bool:
         if decision in (DECISION_ACTION, DECISION_REPLACEMENT) and self._is_searched:
@@ -80,6 +82,7 @@ class SearchAgent(TeamEvaluatingAgent):
 
         results = race_candidates(len(actions), play, self.action_battles)
         self._is_searched = True
+        self.last_search = [(actions[result.index], result) for result in results]
         self._action_reasons = []
         for result in results:
             self._action_reasons.append(self._reason_text(observation, actions[result.index], result))
