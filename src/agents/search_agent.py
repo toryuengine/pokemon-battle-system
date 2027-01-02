@@ -5,7 +5,7 @@
 考え方・結果・限界は docs/ai-search.md。
 """
 import random
-from typing import Callable, List, Optional, Sequence
+from typing import Callable, List, Optional, Sequence, Tuple
 
 from agents.base import DECISION_ACTION, DECISION_REPLACEMENT
 from agents.greedy_agent import GreedyAgent
@@ -51,6 +51,8 @@ class SearchAgent(TeamEvaluatingAgent):
         self.action_battles = action_battles
         self._action_reasons: List[str] = []
         self._is_searched = False
+        # 直前の探索で試した行動と、その結果（勝率の高い順）。模倣学習の手本にする
+        self.last_search: List[Tuple[TurnAction, CandidateResult]] = []
 
     def has_reason(self, decision: str) -> bool:
         if decision in (DECISION_ACTION, DECISION_REPLACEMENT) and self._is_searched:
@@ -59,6 +61,10 @@ class SearchAgent(TeamEvaluatingAgent):
 
     def explain_action(self) -> List[str]:
         return list(self._action_reasons) if self._is_searched else super().explain_action()
+
+    # count個の行動を試し、勝率の高い順に並べる（模倣学習の手本を集めるときは、試し方を変える）
+    def _compare(self, count: int, play: Callable[[int, int], bool]) -> List[CandidateResult]:
+        return race_candidates(count, play, self.action_battles)
 
     # actionsを、仮の対戦で試して比べる。advanceは、組み立てた対戦を、最初の行動から1区切り進めて、終わればTrueを返す
     def _search(self, observation: TurnObservation, actions: Sequence[TurnAction],
@@ -78,8 +84,9 @@ class SearchAgent(TeamEvaluatingAgent):
                 battle.run_to_end()
             return battle.get_winning_trainer(draw_winner=battle.trainer2) is battle.trainer1
 
-        results = race_candidates(len(actions), play, self.action_battles)
+        results = self._compare(len(actions), play)
         self._is_searched = True
+        self.last_search = [(actions[result.index], result) for result in results]
         self._action_reasons = []
         for result in results:
             self._action_reasons.append(self._reason_text(observation, actions[result.index], result))
