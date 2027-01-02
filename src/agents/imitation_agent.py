@@ -16,6 +16,8 @@ from factory.observation import TurnAction, TurnObservation
 from readpokemondata import DATA_DIR, load_move_data
 
 WEIGHTS_PATH = DATA_DIR / "imitation_weights.json"
+# 点数をこれ以上動かした特徴を、根拠として見せる
+REASON_MINIMUM = 0.15
 # 判断の種類（action・replacement）→ 特徴の名前 → 重み
 Weights = Dict[str, Dict[str, float]]
 
@@ -68,7 +70,7 @@ class ImitationAgent(TeamEvaluatingAgent):
         probabilities = choice_probabilities([score(weights, features) for features in options])
         ranking = sorted(range(len(actions)), key=lambda index: -probabilities[index])
         for index in ranking:
-            self._action_reasons.append(f"{_action_name(observation, actions[index])}: 探索ならこれを選びそうな割合 "
+            self._action_reasons.append(f"{_action_name(observation, actions[index])}: おすすめ度 "
                                         f"約{probabilities[index]:.0%}{_main_reasons(weights, options[index])}")
         return actions[ranking[0]]
 
@@ -92,7 +94,7 @@ def _main_reasons(weights: Dict[str, float], features: Features) -> str:
     effects = []
     for name, value in features.items():
         effect = weights.get(name, 0.0) * value
-        if abs(effect) >= 0.3:
+        if abs(effect) >= REASON_MINIMUM:
             effects.append((effect, name))
     effects.sort(key=lambda entry: -abs(entry[0]))
     texts = [f"{'＋' if effect > 0 else '－'}{name}" for effect, name in effects[:2]]
