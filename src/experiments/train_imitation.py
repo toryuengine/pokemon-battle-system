@@ -11,12 +11,13 @@ import json
 import math
 import random
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from agents.action_features import SituationReader
 from agents.base import DECISION_ACTION, DECISION_REPLACEMENT
 from agents.imitation_agent import WEIGHTS_PATH, Weights, choice_probabilities, load_weights, score
 from agents.search_agent import SearchAgent
+from agents.team_evaluation import CandidateResult
 from experiments.compare import make_context, make_teams
 from experiments.evaluate import SEED_STRIDE, current_commit, positive_int
 from factory.battle_runner import run_factory_battle
@@ -25,6 +26,8 @@ from factory.observation import OrderObservation, TurnAction, TurnObservation
 
 # 手本を集める対戦の条件（順番に繰り返す）
 CONDITIONS = (1, 2, 3, 4, 5, "silver", 6, "gold")
+# 手本を集めるとき、1つの行動を試す回数
+TRIALS_PER_ACTION = 30
 # 検証に回す対戦の割合（1/5）。同じ対戦の場面が学習と検証に分かれないよう、対戦ごとに分ける
 VALIDATION_EVERY = 5
 
@@ -35,8 +38,9 @@ VALIDATION_EVERY = 5
 # weightsを渡すと、探索は手本として記録するだけにして、実際の行動はその重みで選ぶ
 # （真似る側が自分で招いた場面の手本も集めるため。DAgger と呼ばれる方法）
 class RecordingAgent(SearchAgent):
-    def __init__(self, rng: random.Random, weights: Optional[Weights] = None):
+    def __init__(self, rng: random.Random, weights: Optional[Weights] = None, trials: int = TRIALS_PER_ACTION):
         super().__init__(rng)
+        self._trials = trials
         self._weights = weights
         self.records: List[dict] = []
 
@@ -46,6 +50,17 @@ class RecordingAgent(SearchAgent):
         self._memory.start_battle()
         self._memory.excluded_items = [pokemon.item_id for pokemon in observation.team]
         return range(len(observation.team))
+
+    # 全部の行動を同じ回数ずつ試す。探索の逐次半減法では、早く落とした行動の勝率が、数回だけの、低めに偏った値になり、
+    # 行動ごとの勝率を手本にするには向かないため
+    def _compare(self, count: int, play: Callable[[int, int], bool]) -> List[CandidateResult]:
+        results = []
+        for index in range(count):
+            wins = 0
+            for k in range(self._trials):
+                wins += play(index, k)
+            results.append(CandidateResult(index, wins, self._trials))
+        return sorted(results, key=lambda result: (-result.wins, result.index))
 
     def _search(self, observation: TurnObservation, actions, advance) -> TurnAction:
         chosen = super()._search(observation, actions, advance)

@@ -141,8 +141,14 @@ _original_init = train_imitation.RecordingAgent.__init__
 
 
 def _small_init(agent, rng, weights=None):
-    _original_init(agent, rng, weights)
-    agent.action_battles = 6
+    _original_init(agent, rng, weights, trials=2)
+
+
+# 手本を集めるときは、どの行動も同じ回数ずつ試す
+def test_equal_trials():
+    agent = train_imitation.RecordingAgent(random.Random(0), trials=10)
+    results = agent._compare(3, lambda index, k: k < (4, 8, 4)[index])
+    assert [(result.index, result.wins, result.battles) for result in results] == [(1, 8, 10), (0, 4, 10), (2, 4, 10)]
 
 
 # ---- Agent ----
@@ -170,8 +176,7 @@ def test_saved_weights_match_features():
     seen = set()
     for seed in range(12):
         own, opponent = make_teams(5, random.Random(seed))
-        agent = train_imitation.RecordingAgent(random.Random(seed))
-        agent.action_battles = 6
+        agent = train_imitation.RecordingAgent(random.Random(seed), trials=1)
         run_factory_battle(own, agent, opponent, make_context(5), make_hint(5, opponent), random.Random(seed))
         for entry in agent.records:
             for features in entry["options"]:

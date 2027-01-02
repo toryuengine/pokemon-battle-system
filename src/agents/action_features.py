@@ -3,6 +3,7 @@
 特徴の名前はそのまま日本語にしてある（学習した重みと、助言の根拠を、人が読めるように）。値はだいたい0〜1。
 使うのは観測と、そこからのセット推測だけ。考え方・仮定は docs/ai-imitation.md。
 """
+import math
 from dataclasses import dataclass
 from typing import Dict, List, Sequence
 
@@ -21,6 +22,8 @@ Features = Dict[str, float]
 
 # 相手のセットの仮説は、確率の高い順にこの数まで使う（速さのため。1つの種族のセットは4つ）
 MAX_HYPOTHESES = 4
+# 倒すまでのターン数は、これより長ければ同じとみなす（長い殴り合いの差は、あまり当てにならない）
+MAX_TURNS_TO_KNOCK_OUT = 5
 # ねむり・こおりの相手が、次のターンに動ける割合の仮の値
 ASLEEP_ACT_CHANCE = 1 / 3
 
@@ -62,6 +65,28 @@ class MatchUp:
     @property
     def best(self) -> Attack:
         return max(self.attacks, key=lambda attack: attack.damage, default=NO_ATTACK)
+
+
+    # attackを使い続ければ、相手に倒されるより先に倒せる確率（1対1で勝てる見込み）
+    # hits_takenは、その前に受ける攻撃の回数（交代で出るときは1回）
+    def duel(self, attack: Attack, hits_taken: int = 0) -> float:
+        own_turns = _turns_to_knock_out(attack.damage)
+        foe_turns = _turns_to_knock_out(self.incoming.damage) - hits_taken
+        if foe_turns <= 0 or own_turns > foe_turns:
+            return 0.0
+        return 1.0 if own_turns < foe_turns else self.faster
+
+    # 今のHPで、あと何ターン耐えられるか（0〜1。1なら十分長い）
+    @property
+    def endurance(self) -> float:
+        return _turns_to_knock_out(self.incoming.damage) / MAX_TURNS_TO_KNOCK_OUT
+
+
+# 残りHPのdamage（割合）ずつ減らすと、何ターンで倒せるか。命中率込みの平均なので、少しの余りは切り捨てる
+def _turns_to_knock_out(damage: float) -> int:
+    if damage <= 0:
+        return MAX_TURNS_TO_KNOCK_OUT
+    return min(MAX_TURNS_TO_KNOCK_OUT, max(1, math.ceil(0.9 / damage)))
 
 
 # moveを1回使ったときの見積もり。battleのpokemon1が攻撃する側。battleの中身を書き換えることがある
@@ -189,11 +214,16 @@ class SituationReader:
     def _switch_features(self, index: int) -> Features:
         observation, new = self.observation, self.match_ups[index]
         view, side = observation.own_team[index], observation.own_side
+        # 倒れた後に出るなら攻撃を受けずに、自分から交代するなら1回受けてから戦い始める
+        current = self.match_ups.get(observation.own_active_index)
+        entry_duel = new.duel(new.best, 0 if current is None else 1)
         features = {
             "交代": 1.0,
             "交代先: 与えるダメージ": new.best.damage,
             "交代先: 倒せる": new.best.knock_out,
             "交代先: 先に動いて倒せる": new.best.knock_out * new.faster,
+            "交代先: 1対1で勝てる": entry_duel,
+            "交代先: 耐えられる長さ": new.endurance,
             "交代先: 受けるダメージ": new.incoming.damage,
             "交代先: 倒される": new.incoming.knock_out,
             "交代先: 先に倒される": new.incoming.knock_out * (1 - new.faster),
@@ -202,12 +232,15 @@ class SituationReader:
             "交代先: 状態異常": float(view.status_condition is not None),
             "交代先: 設置技": (side.stealth_rock + side.spikes + side.toxic_spikes) / 3,
         }
-        current = self.match_ups.get(observation.own_active_index)
         if current is not None:
             stages = observation.own_stages.values()
             bad = sum(name in _BAD_VOLATILES for name in observation.own_volatile)
             bad += observation.own_active.status_condition == "toxic"
+            current_duel = current.duel(current.best)
             features.update({
+                "交代: 勝てない個体から勝てる個体へ": (1 - current_duel) * entry_duel,
+                "今の個体: 1対1で勝てる": current_duel,
+                "今の個体: 耐えられる長さ": current.endurance,
                 "今の個体: 与えるダメージ": current.best.damage,
                 "今の個体: 先に動いて倒せる": current.best.knock_out * current.faster,
                 "今の個体: 受けるダメージ": current.incoming.damage,
@@ -237,6 +270,7 @@ class SituationReader:
             "攻撃: ダメージ": attack.damage,
             "攻撃: 倒せる": attack.knock_out,
             "攻撃: 先に動いて倒せる": attack.knock_out * first,
+            "攻撃: この技で1対1に勝てる": current.duel(attack),
             "攻撃: いちばんの技": float(attack.damage > 0 and attack.damage == current.best.damage),
             "攻撃: 効かない": float(attack.damage == 0),
             "攻撃: 先に動ける技": attack.damage * (move.priority > 0),
@@ -272,7 +306,9 @@ class SituationReader:
         hit = move.hitrate / 100 if move.hitrate else 1.0
         # 相手の攻撃をどれだけ耐えられるか（能力を上げる技は、次のターンも場に居ないと活きない）
         safety = 1 - min(1.0, current.incoming.damage)
-        features: Features = {"補助: 共通": 1.0, "補助: 倒せるのに攻撃しない": current.best.knock_out}
+        features: Features = {"補助: 共通": 1.0, "補助: 耐えられる長さ": current.endurance,
+                              "補助: 攻撃だけで1対1に勝てる": current.duel(current.best),
+                              "補助: 相手のHP": opponent.hp_ratio, "補助: 倒せるのに攻撃しない": current.best.knock_out}
         useless = False
         if move.id in PROTECT_FAMILY_MOVE_IDS:
             repeated = self._memory.last_move_ids.get(OWNER_OWN) in PROTECT_FAMILY_MOVE_IDS
