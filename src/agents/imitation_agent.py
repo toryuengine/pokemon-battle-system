@@ -9,8 +9,9 @@ import math
 import random
 from typing import Dict, List, Optional, Sequence
 
-from agents.action_features import Features, SituationReader
+from agents.action_features import MAX_HYPOTHESES, Features, SituationReader
 from agents.base import DECISION_ACTION, DECISION_REPLACEMENT
+from agents.opponent_memory import OpponentMemory
 from agents.team_agent import TeamEvaluatingAgent
 from factory.observation import TurnAction, TurnObservation
 from readpokemondata import DATA_DIR, load_move_data
@@ -47,10 +48,17 @@ def choice_probabilities(scores: Sequence[float]) -> List[float]:
 
 class ImitationAgent(TeamEvaluatingAgent):
     # weightsを省くと、保存してある学習済みの重みを使う
-    def __init__(self, rng: random.Random, weights: Optional[Weights] = None, **team_options):
+    # max_hypothesesは、相手の場の個体について考えるセットの数（少ないほど速い）
+    def __init__(self, rng: random.Random, weights: Optional[Weights] = None, max_hypotheses: int = MAX_HYPOTHESES,
+                 **team_options):
         super().__init__(rng, **team_options)
+        self._max_hypotheses = max_hypotheses
         self._weights = weights if weights is not None else load_weights()
         self._action_reasons: List[str] = []
+
+    # 仮の対戦で使うとき、対戦をまたいで覚えていること・変わった持ち物等を引き継ぐ
+    def see_memory(self, memory: OpponentMemory):
+        self._memory = memory.copy()
 
     def has_reason(self, decision: str) -> bool:
         return decision in (DECISION_ACTION, DECISION_REPLACEMENT) or super().has_reason(decision)
@@ -59,12 +67,12 @@ class ImitationAgent(TeamEvaluatingAgent):
         return list(self._action_reasons)
 
     def _choose(self, observation: TurnObservation, decision: str) -> TurnAction:
-        self._remember_events(observation)
+        self.remember_events(observation)
         actions = observation.legal_actions
         self._action_reasons = []
         if len(actions) == 1:
             return actions[0]
-        reader = SituationReader(observation, self._memory, self._used_move_ids)
+        reader = SituationReader(observation, self._memory, self._used_move_ids, self._max_hypotheses)
         weights = self._weights[decision]
         options = [reader.features(action) for action in actions]
         probabilities = choice_probabilities([score(weights, features) for features in options])

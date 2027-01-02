@@ -2,6 +2,7 @@
 
 セットを推測する Agent（inferring_agent.py）と、勝率の見積もり（win_rate.py）で使う。入れるのは観測だけ。
 """
+import copy
 from typing import Dict, List, Optional, Sequence
 
 from factory.observation import OWNER_OPPONENT, RentalObservation, TradeObservation, VisibleEvent
@@ -23,6 +24,10 @@ class OpponentMemory:
         self.acted_turns: Dict[str, int] = {}
         # 今の天候になったターン
         self.weather_turn = 0
+
+    # 仮の対戦で使う側に渡す写し。書き換えても、元には影響しない
+    def copy(self) -> "OpponentMemory":
+        return copy.deepcopy(self)
 
     def see_rentals(self, observation: RentalObservation):
         self.excluded_items = [pokemon.item_id for pokemon in observation.candidates]

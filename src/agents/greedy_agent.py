@@ -33,7 +33,7 @@ class GreedyAgent(RandomAgent):
         self._last_ratios: Dict[int, float] = {}
         self._last_move_ids: List[int] = []
 
-    def _remember_events(self, observation: TurnObservation):
+    def remember_events(self, observation: TurnObservation):
         for event in observation.new_events:
             if event.owner != OWNER_OWN:
                 continue
@@ -54,7 +54,7 @@ class GreedyAgent(RandomAgent):
     # 選べる技の中で、見積もりがいちばん大きいものを選ぶ（同じなら技の並びが前のもの）。自分からは交代しない
     # どの技でもダメージを与えられないなら、選べる技からランダムに選ぶ
     def choose_action(self, observation: TurnObservation) -> TurnAction:
-        self._remember_events(observation)
+        self.remember_events(observation)
         self._last_ratios = {}
         moves = [action for action in observation.legal_actions if action.kind == ACTION_MOVE]
         # わるあがきしか出せない
@@ -69,7 +69,7 @@ class GreedyAgent(RandomAgent):
 
     # 今の相手に、いちばん大きいダメージを与えられる技を持つ個体を出す（同じなら手持ちの並びが前のもの）
     def choose_replacement(self, observation: TurnObservation, reason: str) -> int:
-        self._remember_events(observation)
+        self.remember_events(observation)
         candidates = [action.index for action in observation.legal_actions]
         # 相手も倒れていて次が分からないなら、並び順のまま出す
         if observation.opponent_active is None or observation.opponent_active.is_fainted:
